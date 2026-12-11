@@ -22,11 +22,13 @@ icons![
     "error",
     "folder",
     "folder-plus",
+    "gear",
     "more",
     "plus",
     "prompt",
     "search",
-    "sidebar"
+    "sidebar",
+    "split"
 ];
 
 impl AssetSource for Assets {
@@ -55,11 +57,13 @@ pub mod icon {
     pub const ERROR: &str = "icons/error.svg";
     pub const FOLDER: &str = "icons/folder.svg";
     pub const FOLDER_PLUS: &str = "icons/folder-plus.svg";
+    pub const GEAR: &str = "icons/gear.svg";
     pub const MORE: &str = "icons/more.svg";
     pub const PLUS: &str = "icons/plus.svg";
     pub const PROMPT: &str = "icons/prompt.svg";
     pub const SEARCH: &str = "icons/search.svg";
     pub const SIDEBAR: &str = "icons/sidebar.svg";
+    pub const SPLIT: &str = "icons/split.svg";
 }
 
 #[cfg(test)]
@@ -76,11 +80,13 @@ mod tests {
             icon::ERROR,
             icon::FOLDER,
             icon::FOLDER_PLUS,
+            icon::GEAR,
             icon::MORE,
             icon::PLUS,
             icon::PROMPT,
             icon::SEARCH,
             icon::SIDEBAR,
+            icon::SPLIT,
         ] {
             let bytes = Assets
                 .load(path)

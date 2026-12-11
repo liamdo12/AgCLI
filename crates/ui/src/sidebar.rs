@@ -276,6 +276,7 @@ fn group_header(
         .child(
             div()
                 .id(("group", id.0))
+                .debug_selector(|| format!("group-{}", id.0))
                 .h(px(theme::size::TAB_ROW))
                 .px(px(6.))
                 .flex()
@@ -411,6 +412,13 @@ fn tab_row(
         _ => None,
     };
     let title: SharedString = display_title(tab).into();
+    // Slot number 1–4 when more than one tab is on screen.
+    let slot = (layout.shown.len() > 1)
+        .then(|| layout.shown.iter().position(|t| *t == id))
+        .flatten();
+    let can_show_beside = !shown && layout.shown.len() < model::MAX_SHOWN;
+    let accent = crate::tab_area::accent_for(workspace, id);
+    let row_group: SharedString = format!("tab-row-{}", id.0).into();
     let dragged = DraggedTab {
         tab: id,
         title: title.clone(),
@@ -426,6 +434,7 @@ fn tab_row(
         .child(
             div()
                 .id(("tab", id.0))
+                .debug_selector(|| format!("tab-{}", id.0))
                 .h(px(theme::size::TAB_ROW))
                 .px(px(8.))
                 .flex()
@@ -439,7 +448,14 @@ fn tab_row(
                     row.hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(id, window, cx)))
+                .group(row_group.clone())
+                .on_click(cx.listener(move |ws, event: &gpui::ClickEvent, window, cx| {
+                    if event.modifiers().platform {
+                        ws.show_tab_beside(id, window, cx);
+                    } else {
+                        ws.activate_tab(id, window, cx);
+                    }
+                }))
                 .on_drag(dragged, |d: &DraggedTab, _, _, cx| cx.new(|_| d.clone()))
                 .on_drag_move::<DraggedTab>(cx.listener(move |ws, e: &DragMoveEvent<DraggedTab>, _, cx| {
                     if e.bounds.contains(&e.event.position) {
@@ -475,6 +491,53 @@ fn tab_row(
                             .text_size(px(theme::size::UI_FONT_SMALL))
                             .text_color(rgb(colour))
                             .child(text),
+                    )
+                })
+                .when_some(slot, |row, slot| {
+                    let badge = div()
+                        .flex_none()
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .text_size(px(theme::size::UI_FONT_SMALL))
+                        .font_weight(FontWeight::SEMIBOLD);
+                    row.child(
+                        if focused {
+                            badge
+                                .bg(rgb(accent))
+                                .text_color(rgb(theme::GroupColorToken::CHIP_TEXT))
+                        } else {
+                            badge
+                                .border_1()
+                                .border_color(rgb(theme::border::CONTROL))
+                                .text_color(rgb(theme::text::MUTED))
+                        }
+                        .child((slot + 1).to_string()),
+                    )
+                })
+                .when(can_show_beside, |row| {
+                    row.child(
+                        div()
+                            .id(("show-beside", id.0))
+                            .flex_none()
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::radius::BUTTON))
+                            .opacity(0.)
+                            .group_hover(row_group.clone(), |s| s.opacity(1.))
+                            .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                            .tooltip(|window, cx| {
+                                crate::tooltip::Tooltip::text("Show beside (⌘-click)", window, cx)
+                            })
+                            .on_click(cx.listener(move |ws, _, window, cx| {
+                                cx.stop_propagation();
+                                ws.show_tab_beside(id, window, cx);
+                            }))
+                            .child(icon_el(icon::SPLIT, theme::text::MUTED, 13.)),
                     )
                 }),
         )

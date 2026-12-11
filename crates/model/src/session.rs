@@ -84,7 +84,7 @@ impl SplitRatios {
     pub const MIN: f32 = 0.15;
     pub const MAX: f32 = 0.85;
 
-    fn clamped(self) -> Self {
+    pub(crate) fn clamped(self) -> Self {
         let c = |v: f32| {
             if v.is_finite() {
                 v.clamp(Self::MIN, Self::MAX)

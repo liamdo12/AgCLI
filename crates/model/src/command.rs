@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use crate::groups::TabDrop;
 use crate::ids::{GroupId, IdGen, TabId};
-use crate::session::{GroupColor, Session, Tab, TabStatus};
+use crate::layout::Direction;
+use crate::session::{GroupColor, Session, SplitRatios, Tab, TabStatus};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -73,6 +74,14 @@ pub enum Command {
         group: GroupId,
         before: Option<GroupId>,
     },
+    /// Show a tab in a new panel beside the focused one (`None`: the next hidden tab).
+    ShowBeside(Option<TabId>),
+    /// Take a tab off the screen; its process keeps running.
+    HideFromScreen(TabId),
+    /// Move focus to the neighbouring panel.
+    FocusDirection(Direction),
+    /// Resize the split panes.
+    SetRatios(SplitRatios),
 }
 
 /// Work the UI does after a command.
@@ -165,6 +174,10 @@ impl Session {
             Command::CloseGroup(group) => self.close_group(group, ids)?,
             Command::MoveTab { tab, to } => self.move_tab(tab, to)?,
             Command::MoveGroup { group, before } => self.move_group(group, before)?,
+            Command::ShowBeside(tab) => self.show_beside(tab)?,
+            Command::HideFromScreen(tab) => self.hide_from_screen(tab)?,
+            Command::FocusDirection(direction) => self.focus_direction(direction),
+            Command::SetRatios(ratios) => self.set_ratios(ratios),
         };
         debug_assert_eq!(self.check(), Ok(()), "invariant broken by a command");
         Ok(effects)
@@ -271,6 +284,10 @@ impl Session {
             self.layout.shown[slot] = id;
             self.layout.focused = id;
         }
+        self.clear_bell(id);
+    }
+
+    pub(crate) fn clear_bell_of(&mut self, id: TabId) {
         self.clear_bell(id);
     }
 

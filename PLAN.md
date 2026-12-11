@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M4 in progress** (M0–M3 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
+Status: **M4 implemented, waiting for your hand test and OK** (M0–M3 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -246,11 +246,19 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - **Done when:** group operations and drag-and-drop work and survive a relaunch; a collapsed group shows the bell and error icons.
 
 ### M4 — Multi-tab view
-- [ ] Layouts 1–4 (full, 2 columns, 1+2 split, 2×2) from `model::layout::panel_rects`; 1 px gutters you can drag (ratios saved)
-- [ ] Show beside (hover button, ⌘-click, title-bar ⊞ with `n/4`, ⌘D), hide (✕, ⌘⇧W), replace-focused on click, 4-tab cap
-- [ ] Panel headers (32 px), focused outline in the group colour, click to focus, ⌘⌥ arrows to move focus, slot badges in the sidebar
-- [ ] Per-panel cols/rows recomputed and the PTY resized (debounced); hidden tabs are not painted
-- Tests: add-beside, replace-focused, hide, close-from-shown, cap at 4, focus movement by direction, ratio clamping, panel_rects geometry.
+- [x] Layouts 1–4 (full, 2 columns, 1+2 split, 2×2) from `model::layout::panel_rects`; 1 px gutters you can drag (ratios saved)
+- [x] Show beside (hover button, ⌘-click, title-bar ⊞ with `n/4`, ⌘D), hide (✕, ⌘⇧W), replace-focused on click, 4-tab cap
+- [x] Panel headers (32 px), focused outline in the group colour, click to focus, ⌘⌥ arrows to move focus, slot badges in the sidebar
+- [x] Per-panel cols/rows recomputed and the PTY resized (debounced); hidden tabs are not painted
+- [x] G1: headless UI tests (typing, IME text, drags, shortcuts) and `scripts/dev-bundle.sh` for repeatable click-level checks
+- [x] Click-level checks by computer use (2026-12-11): 1 → 2 → 3 → 4 panel layouts, ⊞ disabled at 4/4, slot badges, focused outline, ✕ hides a panel, click focuses a panel, hover "show beside" button
+- [ ] Hand test by you (see "Done when")
+- Decisions made in M4 (tell me if you want them different):
+  - "Show beside" inserts the new panel right after the focused one, and picks the first hidden tab after the focused tab in sidebar order (wrapping).
+  - Ungrouped tabs use blue for the focused outline and the filled slot badge.
+  - The lone panel also has a 32px header with just the dot and title, as the spec says.
+  - The title-bar sidebar toggle and ⚙ are drawn but inactive until M5 and M7 (G4).
+- Tests: add-beside, replace-focused, hide, close-from-shown, cap at 4, focus movement by direction, ratio clamping, panel_rects geometry. **Added:** a 5,000-step random run of layout commands, and 10 headless UI tests driving the real window: ⌘D up to the cap, ⌘⇧W keeps the terminal, ⌘⌥ arrows, ⌘T/⌘W, ⌘-click, gutter drag, typing a group name (Enter saves, Esc cancels), dragging tabs onto a group and between rows, sidebar keyboard navigation, collapse shortcut with ←/→. 100 tests pass in total.
 - **Done when:** you can never show a 5th tab; hiding a tab running `top` and showing it again shows the same scrollback and the process is still alive.
 
 ### M5 — Rail, palette, menus, multi-window
@@ -294,10 +302,10 @@ Every gap found so far has an owner milestone; each one is ticked here when it i
 
 | # | Gap | Found | Fix | Milestone |
 |---|---|---|---|---|
-| G1 | Computer use only gets **click** access to this app (it counts as a terminal): it cannot type, drag, right-click or press shortcuts, so those checks needed you. | M3 | Headless UI tests with GPUI's test harness (simulated keystrokes, IME text and mouse drags) for group rename, drag and drop, show beside / hide, and every shortcut; each later milestone adds its own. Plus `scripts/dev-bundle.sh` to build and register a development `.app`, so click-level visual checks are repeatable. | M4, then every milestone |
+| G1 ✅ fixed in M4 | Computer use only gets **click** access to this app (it counts as a terminal): it cannot type, drag, right-click or press shortcuts, so those checks needed you. | M3 | Headless UI tests with GPUI's test harness (simulated keystrokes, IME text and mouse drags) for group rename, drag and drop, show beside / hide, and every shortcut; each later milestone adds its own. Plus `scripts/dev-bundle.sh` to build and register a development `.app`, so click-level visual checks are repeatable. | M4, then every milestone |
 | G2 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
 | G3 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
-| G4 | Title-bar sidebar toggle and ⚙ settings buttons are not wired. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
+| G4 | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
 | G5 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
 | G6 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
 | G7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |

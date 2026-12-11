@@ -3,10 +3,12 @@
 pub mod assets;
 mod box_drawing;
 mod group_menu;
+pub mod keymap;
 pub mod settings;
 mod sidebar;
 mod status_bar;
 pub mod store;
+mod tab_area;
 mod terminal_element;
 pub mod terminal_session;
 pub mod terminal_view;
@@ -15,6 +17,9 @@ mod title_bar;
 mod tooltip;
 pub mod workspace;
 mod workspace_groups;
+
+#[cfg(test)]
+mod ui_tests;
 
 gpui::actions!(
     terminal,
@@ -43,6 +48,18 @@ gpui::actions!(
         NewGroup,
         /// Collapse or expand the focused tab's group.
         ToggleGroupCollapse,
+        /// Show the next hidden tab beside the focused one.
+        ShowBeside,
+        /// Take the focused tab off the screen (it keeps running).
+        HideFocusedPanel,
+        /// Focus the panel to the left.
+        FocusPanelLeft,
+        /// Focus the panel to the right.
+        FocusPanelRight,
+        /// Focus the panel above.
+        FocusPanelUp,
+        /// Focus the panel below.
+        FocusPanelDown,
     ]
 );
 

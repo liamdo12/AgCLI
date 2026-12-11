@@ -14,5 +14,9 @@ term.workspace = true
 theme.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
 [lints]
 workspace = true

@@ -12,11 +12,13 @@
 mod command;
 mod groups;
 mod ids;
+mod layout;
 mod persist;
 mod session;
 
 pub use command::{Command, Effect, ModelError};
 pub use groups::{GroupSignals, TabDrop};
 pub use ids::{GroupId, IdGen, TabId};
+pub use layout::{Direction, Rect, panel_rects};
 pub use persist::{LoadSource, Loaded, SessionFile, load_session_file, save_session_file};
 pub use session::{Group, GroupColor, Layout, MAX_SHOWN, Session, SplitRatios, Tab, TabStatus};

@@ -33,6 +33,11 @@ cargo clippy --all-targets -- -D warnings
 
 Set `RUST_LOG=debug` for more logging.
 
+To try a development `.app` (ad-hoc signed and registered with LaunchServices) on a
+throwaway session, run `scripts/dev-bundle.sh --open`; remove it with
+`scripts/dev-bundle.sh --clean`. Setting `VTT_DATA_DIR` points any run at another data
+folder, so the real session is never touched.
+
 ## Layout
 
 ```

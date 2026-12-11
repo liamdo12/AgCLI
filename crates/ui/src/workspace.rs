@@ -9,15 +9,18 @@ use gpui::{
     AppContext as _, BorrowAppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement,
     Render, Styled, Subscription, Window, div, prelude::*, px, rgb,
 };
-use model::{Command, Effect, GroupId, Session, TabDrop, TabId, TabStatus};
+use model::{Command, Direction, Effect, GroupId, Session, TabDrop, TabId, TabStatus};
 
 use crate::group_menu::GroupMenu;
 use crate::settings::Settings;
 use crate::store::{SessionStore, WindowKey, home_dir};
 use crate::terminal_session::{SessionEvent, TerminalSession};
 use crate::terminal_view::{TerminalView, TerminalViewEvent};
-use crate::title_bar::title_bar;
-use crate::{CloseTab, FocusSidebar, NewGroup, NewTab, ToggleGroupCollapse, sidebar, status_bar};
+use crate::title_bar::{TitleBarState, title_bar};
+use crate::{
+    CloseTab, FocusPanelDown, FocusPanelLeft, FocusPanelRight, FocusPanelUp, FocusSidebar, HideFocusedPanel,
+    NewGroup, NewTab, ShowBeside, ToggleGroupCollapse, sidebar, status_bar, tab_area,
+};
 
 /// A tab's running shell, or why it could not start.
 enum TabTerminal {
@@ -292,20 +295,28 @@ impl Workspace {
         }
     }
 
-    fn render_tab_area(&self) -> impl IntoElement {
-        let focused = self.session.layout.focused;
-        let body = match (self.views.get(&focused), self.terminals.get(&focused)) {
-            (Some((view, _)), _) => div().size_full().child(view.clone()),
-            (None, Some(TabTerminal::Failed(message))) => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(theme::status::ERROR_TEXT))
-                .child(message.clone()),
-            _ => div().size_full(),
-        };
-        div().flex_1().min_h_0().min_w_0().child(body)
+    /// The view of a tab that is on screen.
+    pub(crate) fn view(&self, tab: TabId) -> Option<Entity<TerminalView>> {
+        self.views.get(&tab).map(|(view, _)| view.clone())
+    }
+
+    /// Why a tab's shell could not start, if it failed.
+    pub(crate) fn failure(&self, tab: TabId) -> Option<String> {
+        match self.terminals.get(&tab)? {
+            TabTerminal::Failed(message) => Some(message.clone()),
+            TabTerminal::Running { .. } => None,
+        }
+    }
+
+    /// Shows a specific tab beside the focused one (sidebar button, ⌘-click).
+    pub(crate) fn show_tab_beside(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(Command::ShowBeside(Some(tab)), window, cx);
+        self.focus_terminal(window, cx);
+    }
+
+    fn focus_direction(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(Command::FocusDirection(direction), window, cx);
+        self.focus_terminal(window, cx);
     }
 }
 
@@ -361,7 +372,33 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|ws, _: &ToggleGroupCollapse, window, cx| ws.toggle_focused_group(window, cx)),
             )
-            .child(title_bar(title.into(), running))
+            .on_action(cx.listener(|ws, _: &ShowBeside, window, cx| {
+                ws.apply(Command::ShowBeside(None), window, cx);
+                ws.focus_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &HideFocusedPanel, window, cx| {
+                let tab = ws.session.layout.focused;
+                ws.apply(Command::HideFromScreen(tab), window, cx);
+                ws.focus_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &FocusPanelLeft, window, cx| {
+                ws.focus_direction(Direction::Left, window, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &FocusPanelRight, window, cx| {
+                ws.focus_direction(Direction::Right, window, cx)
+            }))
+            .on_action(
+                cx.listener(|ws, _: &FocusPanelUp, window, cx| ws.focus_direction(Direction::Up, window, cx)),
+            )
+            .on_action(cx.listener(|ws, _: &FocusPanelDown, window, cx| {
+                ws.focus_direction(Direction::Down, window, cx)
+            }))
+            .child(title_bar(TitleBarState {
+                title: title.into(),
+                running,
+                shown: self.session.layout.shown.len(),
+                can_show_beside: self.session.can_show_beside(),
+            }))
             .child(
                 div()
                     .flex_1()
@@ -374,7 +411,7 @@ impl Render for Workspace {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(self.render_tab_area())
+                            .child(tab_area::render(self, window, cx))
                             .child(status_bar::render(self, cx)),
                     ),
             )

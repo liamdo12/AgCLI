@@ -10,12 +10,10 @@ use model::Session;
 use ui::assets::Assets;
 use ui::settings::Settings;
 use ui::store::{SessionStore, data_dir, home_dir};
-use ui::text_field;
 use ui::workspace::Workspace;
 use ui::{
-    CloseTab, Copy, FocusSidebar, NewGroup, NewTab, Paste, SIDEBAR_KEY_CONTEXT, ScrollPageDown, ScrollPageUp,
-    SidebarCancel, SidebarCollapse, SidebarConfirm, SidebarExpand, SidebarNext, SidebarPrevious,
-    TERMINAL_KEY_CONTEXT, TEXT_FIELD_KEY_CONTEXT, ToggleGroupCollapse,
+    CloseTab, Copy, FocusPanelDown, FocusPanelLeft, FocusPanelRight, FocusPanelUp, FocusSidebar,
+    HideFocusedPanel, NewGroup, NewTab, Paste, ShowBeside, ToggleGroupCollapse,
 };
 
 gpui::actions!(
@@ -90,41 +88,8 @@ fn load_fonts(cx: &App) -> anyhow::Result<()> {
 }
 
 fn bind_keys(cx: &mut App) {
-    let terminal = Some(TERMINAL_KEY_CONTEXT);
-    let sidebar = Some(SIDEBAR_KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-t", NewTab, None),
-        KeyBinding::new("cmd-w", CloseTab, None),
-        KeyBinding::new("cmd-shift-e", FocusSidebar, None),
-        KeyBinding::new("cmd-c", Copy, terminal),
-        KeyBinding::new("cmd-v", Paste, terminal),
-        KeyBinding::new("shift-pageup", ScrollPageUp, terminal),
-        KeyBinding::new("shift-pagedown", ScrollPageDown, terminal),
-        KeyBinding::new("up", SidebarPrevious, sidebar),
-        KeyBinding::new("down", SidebarNext, sidebar),
-        KeyBinding::new("enter", SidebarConfirm, sidebar),
-        KeyBinding::new("escape", SidebarCancel, sidebar),
-        KeyBinding::new("right", SidebarExpand, sidebar),
-        KeyBinding::new("left", SidebarCollapse, sidebar),
-        KeyBinding::new("cmd-shift-[", ToggleGroupCollapse, None),
-        KeyBinding::new("cmd-{", ToggleGroupCollapse, None),
-    ]);
-    let field = Some(TEXT_FIELD_KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("backspace", text_field::Backspace, field),
-        KeyBinding::new("delete", text_field::Delete, field),
-        KeyBinding::new("left", text_field::Left, field),
-        KeyBinding::new("right", text_field::Right, field),
-        KeyBinding::new("home", text_field::Home, field),
-        KeyBinding::new("end", text_field::End, field),
-        KeyBinding::new("cmd-left", text_field::Home, field),
-        KeyBinding::new("cmd-right", text_field::End, field),
-        KeyBinding::new("cmd-a", text_field::SelectAll, field),
-        KeyBinding::new("cmd-v", text_field::PasteText, field),
-        KeyBinding::new("enter", text_field::Confirm, field),
-        KeyBinding::new("escape", text_field::Cancel, field),
-    ]);
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.bind_keys(ui::keymap::default_bindings());
 }
 
 fn set_menus(cx: &mut App) {
@@ -156,6 +121,14 @@ fn set_menus(cx: &mut App) {
         Menu {
             name: "View".into(),
             items: vec![
+                MenuItem::action("Show a Tab Beside", ShowBeside),
+                MenuItem::action("Hide Focused Tab from Screen", HideFocusedPanel),
+                MenuItem::separator(),
+                MenuItem::action("Focus Panel on the Left", FocusPanelLeft),
+                MenuItem::action("Focus Panel on the Right", FocusPanelRight),
+                MenuItem::action("Focus Panel Above", FocusPanelUp),
+                MenuItem::action("Focus Panel Below", FocusPanelDown),
+                MenuItem::separator(),
                 MenuItem::action("Focus Sidebar", FocusSidebar),
                 MenuItem::action("Collapse/Expand Group", ToggleGroupCollapse),
             ],
