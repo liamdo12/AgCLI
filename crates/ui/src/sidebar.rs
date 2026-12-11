@@ -334,7 +334,9 @@ fn group_header(
                         .rounded(px(theme::radius::BUTTON))
                         .text_color(rgb(theme::text::MUTED))
                         .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
-                        .tooltip(|window, cx| crate::tooltip::Tooltip::text("Group options", window, cx))
+                        .when(!menu_open, |d| {
+                            d.tooltip(|window, cx| crate::tooltip::Tooltip::text("Group options", window, cx))
+                        })
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             cx.stop_propagation();
                             ws.open_group_menu(id, window, cx);
