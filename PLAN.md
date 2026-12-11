@@ -1,0 +1,251 @@
+# Vertical Tab Terminal — Plan
+
+Status: **Phase 3 in progress (M0: toolchain and spikes)**. Plan approved 2026-12-11.
+Research date: 2026-12-11. All APIs below were checked against real sources:
+GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
+`crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
+
+---
+
+## 1. Facts found during research (they drive the decisions)
+
+| Fact | Evidence | Consequence |
+|---|---|---|
+| GPUI now lives in its own official repo `zed-industries/gpui`; `gpui` **0.3.0** and `gpui_platform` **0.3.0** were published to crates.io on 2026-12-09 (tag `v0.3.0` = commit `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`). Zed pins `72729192`, an ancestor of that tag. | `Cargo.toml` of both repos, crates.io API | Use the official crates.io release, pinned with `=0.3.0`, and record the tag commit in README. No fork, no git dependency. |
+| The app starts with `gpui_platform::application()`, and on macOS it needs the `font-kit` feature. The `[patch.crates-io]` entries GPUI recommends apply only to Linux and Windows. | GPUI README @ v0.3.0 | No patches are needed on macOS. Copy them in later when Linux or Windows is added. |
+| GPUI's `rust-toolchain.toml` is `1.100.0`, and it "tracks latest stable". | repo root | Pin `rust-toolchain.toml` to `1.100.0`. |
+| `TitlebarOptions { appears_transparent, traffic_light_position }`, `WindowControlArea::Drag`, `titlebar_double_click()` | `platform.rs`, `window.rs` | We get a transparent title bar with native traffic lights and our own drag region without any AppKit code. |
+| `EntityInputHandler` (`replace_and_mark_text_in_range`, `marked_text_range`, `bounds_for_range`, …) and `window.handle_input(...)` | `input.rs`, `examples/input.rs` | IME preedit works through GPUI's own NSTextInputClient bridge. |
+| `cx.show_system_notification(SystemNotification{..})`, `cx.reduce_motion()`, `cx.set_menus`, `cx.prompt_for_paths`, `text_system().add_fonts`, `cx.on_window_should_close`, `cx.on_app_quit` | `app.rs`, `examples/system_notifications.rs`, `examples/set_menus.rs` | Notifications, Reduce Motion, menus, the folder picker and embedded fonts are all built in. |
+| GPUI has **no** API for Dock bounce (`requestUserAttention`) or Secure Keyboard Entry. | grep, none found | We add a small `macos` module using `objc2-app-kit` 0.3.2 (the version GPUI itself uses) and Carbon's `EnableSecureEventInput` through FFI. |
+| `alacritty_terminal` 0.26 does **not** handle OSC 7 (cwd) or OSC 133 (prompt marks). Its `EventLoop` reads the PTY and feeds the parser internally. | `src/term/mod.rs` has no handler | We run **our own PTY reader loop** that scans for OSC 7/133 and then feeds the same bytes to `alacritty_terminal`'s `Processor`. |
+| Zed batches PTY events: it handles the first event immediately, then drains for up to 4 ms or 100 events, and coalesces `Wakeup`. Rendering shapes each run of same-style cells with `shape_line(..., force_width = cell_width)` and merges background rectangles. | `terminal.rs:1414`, `terminal_element.rs` | The same pattern is proven in production. We write our own version and do not copy Zed's code (it is GPL). |
+| Zed reads the foreground process with `libc::tcgetpgrp(pty_fd)`. | `pty_info.rs:37` | Confirms the approach for status detection. |
+| Machine: Apple Silicon, macOS 26.5.1, **full Xcode 26.3** (Metal compiler OK), **Rust not installed**. | `xcodebuild -version`, `which cargo` | Step 0 installs rustup (see Q1). |
+
+---
+
+## 2. Decisions (options → choice → why)
+
+### D1. PTY: `alacritty_terminal::tty` vs `portable-pty`
+- **A. `alacritty_terminal::tty`**: already a dependency, uses the same `WindowSize` type as the grid, handles ConPTY on Windows, and is maintained together with the parser. Its API is shaped around alacritty's `EventLoop`, but `Pty::file()` can be `try_clone`d for our own reader and writer threads.
+- **B. `portable-pty` 0.9**: tidier reader/writer/child split and a `process_group_leader()` helper. It adds a dependency, was last released in Feb 2025, and needs size conversion code.
+- **Choice: A.** It is one less moving part. The PTY sits behind a small internal `Pty` trait in `term`, so we can switch to B if the M0 spike finds a problem.
+
+### D2. Grid rendering in GPUI
+- **A. Custom `Element` that shapes each run of same-style cells** with `shape_line(force_width = cell_width)`, merges background rectangles per row, and paints the cursor, selection and IME preedit as overlays. GPUI's line-layout cache reuses rows that did not change between frames.
+- **B. One `div`/`StyledText` per row**: easiest, but it pays layout costs for 4 panels × ~60 rows every frame and makes cell-precise mouse hit-testing hard.
+- **C. Paint glyph by glyph** with cached glyph ids: fastest in theory, but we would handle font fallback, emoji and wide characters by hand.
+- **Choice: A.** Wide characters (CJK, emoji) start a new run placed at their column, so `force_width` never squeezes them. Box-drawing and block characters are drawn as rectangles to avoid gaps between lines.
+- **Keeping 4 panels fast:** only on-screen tabs build an element. We lock the `Term` once per paint and copy only the visible rows into a plain snapshot, then release the lock before shaping. Repainting happens only when that tab's dirty flag is set.
+
+### D3. Threading: PTY → UI
+- **A. One reader thread per tab** doing a blocking `read` (64 KiB buffer) → OSC scan → `processor.advance(&mut term, bytes)` while holding the `Term` `FairMutex` → set `dirty: AtomicBool`. Only the first transition from clean to dirty sends a wakeup over a `futures::channel::mpsc`. A **writer thread** per tab drains an input channel, so large pastes never block the UI. A GPUI task per tab receives wakeups and handles them like Zed does: the first one immediately, then a drain window of up to 4 ms or 100 events, ending in a single `cx.notify()`.
+- **B. Use alacritty's `EventLoop` as-is**: not possible because it would swallow OSC 7/133 (see §1).
+- **C. One shared polling thread for all PTYs** using `polling`: fewer threads, but more complex code for no gain at fewer than about 50 tabs.
+- **Choice: A.** At most one notify per frame per tab, so output can't cause redraw storms. Synchronized updates (DEC 2026) are respected by calling `Processor::sync_timeout` in the reader loop.
+
+### D4. Hidden tabs keep running without being painted
+- Each tab's state (`Term`, PTY, threads, status) is a GPUI `Entity<TerminalSession>` owned by the workspace and keyed by `TabId`. A `TerminalView` exists only for tabs in `layout.shown`.
+- Hidden tabs keep parsing output, so scrollback stays current. Their wakeups update status (Bell, exit) but nothing is painted. When a hidden tab is shown again it gets a fresh view over the same entity, which keeps the same scrollback, and is resized to its panel once.
+- Hiding a tab never drops the entity. Only Close does that, and dropping it kills the child process.
+
+### D5. State: `model` reducers vs GPUI entities
+- **A. Pure reducer:** `fn apply(&mut Session, Command) -> Result<Vec<Effect>, ModelError>`. Effects such as `SpawnTab{id,cwd}`, `KillTab(id)`, `Relayout`, `Persist` and `FocusTerminal(id)` are run by the GPUI `Workspace` entity. Views only read `&Session`.
+- **B. Each Group and Tab as its own GPUI entity**: idiomatic GPUI, but the invariants end up spread across views and can't be unit-tested without a window.
+- **Choice: A.** It matches the spec's rule that layout and group logic lives in `model`, and every invariant can be property-tested.
+
+### D6. Foreground process and status on macOS
+- Running: `tcgetpgrp(master_fd) != shell_pid`, with the process name from `libproc::proc_pid::name(pgid)`. This is checked after each output batch and on a 1 s timer, which is one cheap syscall per tab. When shell integration is active, OSC 133 `C` (command started) and `D;code` (command finished) are the main signals and `tcgetpgrp` is the fallback.
+- cwd: OSC 7 first. The fallback is `proc_pidinfo(PROC_PIDVNODEPATHINFO)` on the shell pid via `libproc` (to be confirmed in the M0 spike).
+- Status rules are a **pure state machine** in `term::status` (`fn on(StatusInput) -> TabStatus`) with unit tests. The exact Done/Idle meaning waits on **Q2**.
+
+### D7. zsh shell integration without touching dotfiles
+- **Choice: the `ZDOTDIR` trampoline** (the same technique Ghostty, kitty and WezTerm use). At launch we write the embedded scripts to `~/Library/Application Support/VerticalTabTerminal/shell-integration/`. The shell is spawned with `ZDOTDIR` pointing at the zsh folder and the user's original value saved in `VTT_ORIG_ZDOTDIR`. Our `.zshenv` restores `ZDOTDIR` immediately and sources the user's `.zshenv`. Because `ZDOTDIR` is restored, zsh then reads the user's `.zprofile`, `.zshrc` and `.zlogin` as normal. If the shell is interactive, it also loads `vtt.zsh`, which adds `precmd`/`preexec` hooks that emit OSC 133 A/B/C/D and OSC 7.
+- bash: a login bash reads `~/.bash_profile`, so `--rcfile` does not work. We use the `ENV` + `--posix` trick and restore afterwards. This is best effort and marked as such.
+- fish: prepend our folder to `XDG_DATA_DIRS` so fish picks up `vendor_conf.d/vtt.fish`.
+- Setting `"shell_integration": false` turns all of this off.
+
+### D8. Session persistence and crash safety
+- `session.json` carries `"version": 1`. Writes are debounced by 500 ms after each change and also happen on quit. Each write goes to a temp file in the same folder, is `fsync`ed, then `rename`d, and the folder is `fsync`ed. The previous file is kept as `session.json.bak`.
+- On load: if parsing fails, we try `.bak`, then fall back to defaults. The bad file is renamed `session.corrupt-<unix-ts>.json` and a warning is logged. Data is checked with the `model` invariants (`Session::validate()`) and repaired: missing focus, more than 4 shown tabs, groups that aren't contiguous.
+- Scrollback content is **not** persisted (privacy and size). Each restored tab starts a new shell in its saved cwd, or in `$HOME` if that folder no longer exists.
+- A panic hook logs through `tracing` to `~/Library/Logs/VerticalTabTerminal/`.
+
+### D9. macOS bundling, signing and universal binary
+- `scripts/bundle-macos.sh`: `rustup target add` both targets → `cargo build --release` for each → `lipo -create` → `.app` layout with `Info.plist` (`CFBundleIdentifier`, `NSHighResolutionCapable`, `LSMinimumSystemVersion=13.0`, `CFBundleIconFile`) and a placeholder `.icns` built with `iconutil` from a generated PNG set.
+- Signing: ad-hoc (`codesign -s -`) by default so system notifications work locally. If `VTT_SIGN_IDENTITY` is set, sign with Hardened Runtime and `--timestamp`. If `VTT_NOTARY_PROFILE` is set (a `notarytool store-credentials` keychain profile), run `xcrun notarytool submit --wait` and then `xcrun stapler staple`.
+- GPUI compiles Metal shaders at build time with `xcrun metal`, which needs **full Xcode**. This is documented in README. The `runtime_shaders` feature is a fallback for machines that only have the Command Line Tools.
+- Minimum OS: the Rust targets support macOS 13 (`MACOSX_DEPLOYMENT_TARGET=13.0` is set in the script and `.cargo/config.toml`). GPUI's own minimum will be checked in M0 (risk R6).
+
+### D10. Keymap, settings and hot reload
+- `assets/keymap.json` is embedded and parsed into `gpui::KeyBinding`s. An optional user `keymap.json` in Application Support overrides it. Menu items use the same `Action` types, so the menu shows the right shortcuts automatically.
+- `settings.json` is watched with `notify` 9 (on the folder, so editors that save atomically are handled), debounced by 200 ms. Bad JSON keeps the last good settings and shows a warning in the status bar.
+
+---
+
+## 3. Risks, unknowns and de-risking (M0 spikes run first)
+
+| # | Risk | Spike / mitigation |
+|---|---|---|
+| R1 | GPUI is pre-1.0 and its API changes | Pin `=0.3.0` exactly and commit `Cargo.lock`. Upgrade only deliberately, as its own commit. |
+| R2 | IME preedit (Vietnamese Telex, Japanese) in a custom element | **Spike S2**: minimal `EntityInputHandler` over a fake grid. Check marked text, the candidate window position (`bounds_for_range` returns the cursor cell) and committing. |
+| R3 | Retina and font metrics: cell width from `em_advance`, 13 px font with 20 px line height, baseline, snapping | **Spike S1**: paint a 200×60 grid in 4 panels at 1× and 2×, check box-drawing has no gaps, measure frame time while running `yes`. |
+| R4 | PATH when launched from Finder | A login shell (`-l`) builds PATH itself. **Spike S4**: a minimal `.app` launched with `open` runs `echo $PATH` and we compare it with Terminal.app. |
+| R5 | Our own reader loop vs alacritty internals (sync updates, child exit reaping) | **Spike S3**: spawn a login zsh with `tty::new`, read, scan OSC, advance the processor; on EOF reap with `waitpid`. Run `vim`, `htop`, the truecolor test, then `exit 3` and check we read code 3. |
+| R6 | Does GPUI 0.3.0 run on macOS 13? | Check `LSMinimumSystemVersion` and the Metal feature set used by `gpui_platform_macos`. If it requires a newer OS, tell you before continuing. |
+| R7 | System notifications need a bundled, signed app | In `cargo run` dev builds, fall back to Dock bounce only and log once. Test notifications from the `.app`. |
+| R8 | Clipboard and bracketed paste, Option-as-Meta per side | GPUI `Keystroke` carries modifiers but may not tell left Option from right. Check in S2. If it can't, ship both/none first and add left/right through an `NSEvent` monitor. |
+| R9 | Secure Keyboard Entry | `EnableSecureEventInput`/`DisableSecureEventInput` through Carbon FFI. Always pair them, and disable on quit. |
+| R10 | Copying Zed code (GPL) | We only learn the patterns from it. All code is written fresh. |
+
+Spikes live in `spikes/` (excluded from the workspace). Their results are added to this file, then the spikes are deleted at the end of M1.
+
+---
+
+## 4. Architecture
+
+```
+Cargo.toml                (workspace, resolver 2, edition 2024)
+rust-toolchain.toml       (1.100.0 + clippy, rustfmt)
+.cargo/config.toml        (MACOSX_DEPLOYMENT_TARGET=13.0)
+crates/
+  model/   pure Rust, no GPUI
+    ids.rs        TabId, GroupId (u64 newtypes, serde)
+    group.rs      Group, GroupColor (8)
+    tab.rs        Tab, TabStatus
+    layout.rs     Layout, SplitRatios, LayoutKind{One,Two,Three,Four}, fn panel_rects(area, &Layout) -> Vec<(TabId, Rect)>
+    session.rs    Session, Session::validate/repair, Session::default()
+    command.rs    enum Command { NewTab{group}, CloseTab, Activate(TabId) /*focus or replace-focused*/, ShowBeside(Option<TabId>),
+                  HideFromScreen(TabId), FocusDir(Dir), MoveTab{tab, to: Position}, NewGroup{..}, RenameGroup, RecolorGroup,
+                  ToggleCollapse, Ungroup, CloseGroup, MoveGroup, SetRatios, SetTabStatus, SetTabCwd, SetTabTitle, ... }
+    reduce.rs     fn apply(&mut Session, Command) -> Result<Vec<Effect>, ModelError>
+    effect.rs     enum Effect { SpawnTab{id,cwd}, KillTab(id), Relayout, Persist, FocusTerminal(id), Notify(..) }
+    persist.rs    SessionFile {version, windows: Vec<Session>}, atomic_write(path, bytes), load_with_fallback(dir)
+    tests/        invariant tests incl. proptest-style random command sequences
+  term/    PTY + alacritty_terminal wrapper (no GPUI)
+    pty.rs        trait Pty (read/write/resize/pid/master_fd), AlacrittyPty impl
+    spawn.rs      ShellSpec (login shell resolve: $SHELL → getpwuid → /bin/zsh), env builder (TERM, COLORTERM, TERM_PROGRAM, LANG)
+    osc.rs        OscScanner (vte::Parser + Perform capturing OSC 7 and 133 only) → Vec<ShellEvent>
+    session.rs    TerminalCore: Arc<FairMutex<Term<Proxy>>>, reader + writer threads, dirty flag, wakeup sender, resize(cols,rows)
+    snapshot.rs   GridSnapshot (visible rows, cursor, selection, mode flags) copied under the lock
+    status.rs     StatusMachine (pure), ForegroundProbe (tcgetpgrp + libproc name/cwd)
+    integration.rs install scripts to App Support, per-shell env injection
+    input.rs      key → bytes (xterm encoding, app cursor mode, Option-as-Meta), bracketed paste, mouse reporting encoders
+  theme/   tokens: colors (hex consts → gpui::Hsla via feature), sizes, radii, ANSI palette, contrast test
+  ui/      GPUI views
+    workspace.rs  Workspace entity: Session + HashMap<TabId, Entity<TerminalSession>> + effect runner + persistence debounce
+    terminal_session.rs  GPUI entity wrapping term::TerminalCore + status, wakeup task
+    terminal_view.rs     focus, EntityInputHandler (IME), key/mouse handling, selection, Cmd-click links
+    terminal_element.rs  custom Element (D2)
+    title_bar.rs, sidebar.rs, rail.rs, tab_area.rs, panel.rs, group_menu.rs, palette.rs, status_bar.rs, settings.rs
+  app/     binary: main.rs (tracing, fonts, settings, window), actions.rs, menus.rs, keymap.rs, macos.rs (Dock bounce, secure input)
+assets/fonts/ (JetBrains Mono, Inter, OFL licenses)  assets/shell-integration/{zsh,bash,fish}/  assets/keymap.json
+scripts/bundle-macos.sh   packaging/Info.plist.in   packaging/icon.png
+```
+
+Key invariants in `model` (each one tested): `1 <= shown.len() <= 4`, `focused ∈ shown`, no duplicate ids, every group's tabs are contiguous in sidebar order, the session always has at least one tab, and every `tab.group` points to an existing group. Empty groups are removed automatically.
+
+---
+
+## 5. Pinned versions
+
+| Crate | Version | Use |
+|---|---|---|
+| gpui | =0.3.0 (tag v0.3.0, commit 531fd5df2f7fb9c6f8406f885c5254dfa5755ba9) | UI |
+| gpui_platform | =0.3.0, features `font-kit` | platform |
+| alacritty_terminal | 0.26.0 (re-exports vte 0.15) | grid, parser, tty |
+| serde / serde_json | 1.0.230 / 1.0.157 | persistence |
+| directories | 6.0.0 | config folders |
+| tracing / tracing-subscriber | 0.1.44 / 0.3.23 (`env-filter`) | logging |
+| nucleo-matcher | 0.3.1 | palette |
+| libproc | 0.15.0 | process name and cwd |
+| libc | 0.2.191 | tcgetpgrp, waitpid, getpwuid |
+| objc2 / objc2-app-kit / objc2-foundation | 0.6.5 / 0.3.2 / 0.3.2 | Dock bounce, NSWorkspace (same versions GPUI uses) |
+| notify | 9.0.0 | settings hot reload |
+| futures | 0.3.34 | channels/select |
+| anyhow | 1.0.105 | errors in app/ui |
+| linkify | 0.12.0 | URL detection for Cmd-click |
+| tempfile | 3.27.0 (dev) | persistence tests |
+| Toolchain | Rust 1.100.0, Xcode 26.3 | |
+
+Fonts: JetBrains Mono 2.304 and Inter 4.1 (both SIL OFL 1.1, licenses shipped in `assets/fonts/`).
+
+---
+
+## 6. Milestones
+
+Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, launch on macOS, tick the boxes here, commit (conventional message), send you a summary plus things to try by hand, then **wait for your OK**.
+
+### M0 — Toolchain and spikes (throwaway)
+- [ ] Install rustup with Rust 1.100.0 and both Apple targets (after **Q1**); `git init` the repo
+- [ ] S1 grid paint perf + metrics, S2 IME + Option keys, S3 PTY reader loop + OSC + exit code, S4 Finder PATH; check R6 (macOS 13)
+- [ ] Record results in §3; change decisions if a spike fails (I'll stop and tell you)
+- Files: `spikes/*` only. **Done when:** I show you the 4 spike results and you agree with any changes to the plan.
+
+### M1 — Window + one terminal
+- [ ] Workspace skeleton (5 crates), `theme` tokens, embedded fonts
+- [ ] Window 1440×900, transparent title bar + traffic lights, 40 px title bar content with drag area and double-click to zoom
+- [ ] `term`: spawn, reader/writer threads, resize, login shell env; `TerminalSession` + `TerminalView` + element (colors, bold/italic/underline, cursor, wide chars, box-drawing)
+- [ ] Keyboard encoding, Cmd C/V with bracketed paste, selection, scrollback with trackpad scrolling, mouse reporting, IME preedit inline at the cursor
+- [ ] Debounced resize of grid + PTY on window resize
+- Tests: env builder, key/mouse encoders, OSC scanner, theme contrast ≥ 4.5:1.
+- **Done when:** `cargo run -p app` opens one panel with a login zsh. `vim`, `htop`, `less`, `git log`, `tmux` and the truecolor `printf` render correctly; Telex input composes inline; resizing the window reflows; trackpad scrolling works.
+
+### M2 — Tabs + sidebar + persistence
+- [ ] `model`: Session/Tab/Layout, reducers, invariants, `persist.rs` (atomic write, `.bak`, corrupt fallback)
+- [ ] Sidebar (280 px): search button (palette placeholder), Ungrouped list, footer `+ New tab`; tab rows (32 px) with status icon, title, meta
+- [ ] New/close/switch tabs (⌘T/⌘W); first status icons from exit/bell only; keyboard navigation in the sidebar (↑/↓/Enter) with a focus ring
+- [ ] Save/restore session; each restored shell starts in its saved cwd
+- Tests: reducers (new, close→refocus, last-tab rule), serde round-trip, atomic write, corrupt-file fallback.
+- **Done when:** you can create 5 tabs, switch, close; quit and relaunch restores order, titles and cwd.
+
+### M3 — Groups
+- [ ] Group create/rename/recolour/collapse/ungroup/close (with a confirmation if a tab is running); group header (chevron, chip, cwd, ⋯); collapsed badges (count, bell, error)
+- [ ] Group menu popover (rename field, 8 swatches, "New tabs open in" + native folder picker, new tab in group, collapse, ungroup, close)
+- [ ] Coloured 2 px tree line; ⌘T opens the new tab in the focused group's cwd; ⌘⇧[ collapses; → / ← expand and collapse
+- [ ] Drag and drop: reorder tabs, move a tab into or out of a group, reorder groups, drop on an ungrouped tab → "Create group"
+- Tests: all group reducers, contiguity after every move, the collapsed-group signal rollup.
+- **Done when:** group operations and drag-and-drop work and survive a relaunch; a collapsed group shows the bell and error icons.
+
+### M4 — Multi-tab view
+- [ ] Layouts 1–4 (full, 2 columns, 1+2 split, 2×2) from `model::layout::panel_rects`; 1 px gutters you can drag (ratios saved)
+- [ ] Show beside (hover button, ⌘-click, title-bar ⊞ with `n/4`, ⌘D), hide (✕, ⌘⇧W), replace-focused on click, 4-tab cap
+- [ ] Panel headers (32 px), focused outline in the group colour, click to focus, ⌘⌥ arrows to move focus, slot badges in the sidebar
+- [ ] Per-panel cols/rows recomputed and the PTY resized (debounced); hidden tabs are not painted
+- Tests: add-beside, replace-focused, hide, close-from-shown, cap at 4, focus movement by direction, ratio clamping, panel_rects geometry.
+- **Done when:** you can never show a 5th tab; hiding a tab running `top` and showing it again shows the same scrollback and the process is still alive.
+
+### M5 — Rail, palette, menus, multi-window
+- [ ] Collapsed rail (60 px) with a 150 ms animation (none when Reduce Motion is on), group tiles, status dots, tooltips; ⌘B
+- [ ] Command palette (⌘K): nucleo fuzzy search over tabs/groups/commands, ↑/↓/Enter/Esc, Tab to filter by group; ⌥1–9 jumps to tabs; ⌘G move to group
+- [ ] Native menu bar (App, Shell, Edit, View, Window, Help) wired to actions; keymap file; ⌘+/⌘−/⌘0 font size
+- [ ] "Move group to new window" (multi-window session, see **Q4**)
+- [ ] Quit (⌘Q) asks only if a foreground process is running
+- Tests: palette ranking/filtering, keymap parsing, every menu item maps to a registered action.
+- **Done when:** everything in "Keyboard shortcuts" works from both the keyboard and the menu bar.
+
+### M6 — Status detection, shell integration, notifications
+- [ ] zsh/bash/fish integration scripts + injection (D7); OSC 7 cwd + `libproc` fallback; OSC 133 status
+- [ ] Foreground probe (`tcgetpgrp`, `libproc` name); Running/Idle/Done/Error/Bell per **Q2**; `exit N` meta
+- [ ] Bell in a hidden tab → system notification (setting) + Dock bounce once; Secure Keyboard Entry toggle; pulsing dot (static when Reduce Motion is on)
+- Tests: StatusMachine transitions, OSC 7 URL decoding (percent-encoding, host), integration script install, zsh integration smoke test (spawn `zsh -i` headless, assert 133 marks).
+- **Done when:** `sleep 5` shows Running then Done; `false` shows Error `exit 1`; `printf '\a'` in a hidden tab shows Bell and notifies; `cd /tmp` updates cwd.
+
+### M7 — Settings, bundling, acceptance
+- [ ] `settings.json` with hot reload (font, size, line height, theme, shell, Option-as-Meta, bell notifications, scrollback); ⌘, opens it (see **Q5**)
+- [ ] `scripts/bundle-macos.sh` (universal, Info.plist, icon, optional codesign/notarytool), README (pinned GPUI, Xcode note, build steps)
+- [ ] Walk through every acceptance check in the spec and record the results here
+- **Done when:** the bundled `.app` launched from Finder has the same PATH as Terminal.app, and every acceptance check passes.
+
+---
+
+## 7. Answered questions (2026-12-11)
+
+- **Q1** Install rustup with Rust 1.100.0 and both Apple targets: **yes**.
+- **Q2** Status follows the **last command** (OSC 133): Running while a command runs; Done (exit 0) or Error (`exit N`) until the next command starts; Idle means at a prompt with nothing run yet; Bell clears on focus.
+- **Q3** When the shell exits, **keep the tab** with Done/`exit N` and "Press Enter to restart"; ⌘W closes it.
+- **Q4** **Multi-window: yes.** `session.json` holds a list of windows; "Move group to new window" is built in M5.
+- **Q5** ⌘, **opens `settings.json`** in the default editor; changes apply through hot reload.
+- **Q6** Bundle identifier: **`dev.verticaltabterminal.app`**.
+- **Q7** **`git init`** with local commits on `main`, no remote (you will add one later).
