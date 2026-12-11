@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M2 implemented, waiting for your hand test and OK** (M0, M1 done). Plan approved 2026-12-11.
+Status: **M3 in progress** (M0–M2 done). Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -218,7 +218,7 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [x] New/close/switch tabs (⌘T/⌘W); first status icons from exit/bell only; keyboard navigation in the sidebar (↑/↓/Enter) with a focus ring
 - [x] Save/restore session; each restored shell starts in its saved cwd (a folder that no longer exists falls back to home)
 - [x] Status bar (28 px): group chip, title, cwd, "n of 4 tabs on screen", UTF-8, cols×rows (pulled forward from the layout spec)
-- [ ] Hand test by you (see "Done when")
+- [x] Hand test by you: new/close/switch, hidden tabs keep running, exit status, bell, sidebar keyboard, quit and restore all confirmed (2026-12-11)
 - Decisions made in M2 (tell me if you want them different):
   - ⌘W on a window's last tab closes the window; when it is the app's last window the session is kept, so relaunch restores it.
   - A new ungrouped tab opens in the focused tab's folder (grouped tabs use the group folder from M3).
