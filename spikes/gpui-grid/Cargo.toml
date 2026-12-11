@@ -1,0 +1,11 @@
+[package]
+name = "spike-gpui-grid"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }

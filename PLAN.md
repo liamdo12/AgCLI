@@ -99,6 +99,19 @@ GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 | R9 | Secure Keyboard Entry | `EnableSecureEventInput`/`DisableSecureEventInput` through Carbon FFI. Always pair them, and disable on quit. |
 | R10 | Copying Zed code (GPL) | We only learn the patterns from it. All code is written fresh. |
 
+### M0 spike results (2026-12-11)
+
+| Spike | Result | What changed in the plan |
+|---|---|---|
+| **R6** macOS 13 | **Pass** (static check). GPUI compiles shaders with `-mmacosx-version-min=12.0` and gates newer AppKit features behind runtime OS checks. | None. |
+| **S3** PTY reader loop | **Pass** on the real login zsh (with the user's oh-my-zsh): OSC 133 `A`/`C`/`D;code` for every command, `false` gives `D;1`, OSC 7 follows `cd`, BEL arrives, truecolor cell parsed, `tcgetpgrp` flags only real commands (`sleep 1`) as running, `exit 3` reaped as 3, reader sees EOF after exit. | **D3:** alacritty's `tty::new` puts the master fd in `O_NONBLOCK` mode for its own poll loop. Our blocking reader/writer threads must clear `O_NONBLOCK` right after spawning. **D6:** OSC 7 can arrive twice per prompt (user frameworks emit it too), so cwd updates are de-duplicated. |
+| **S1** grid paint (debug + release) | **Pass.** 4 panels of 92×21 cells, every row reshaped every frame with 12 colour runs per row: release build runs at the display's full 120 Hz. Panels cost about 0.13 ms each; a fixed cost of about 3 ms per frame lands on whichever panel paints first (not tied to focus or content). Total about 3.3 ms of the 8.3 ms budget. | **D2:** compute font metrics (`resolve_font`, `advance`) once per font change, not in every paint, which is the likely source of the fixed cost. |
+| **S4** Finder PATH | **Pass.** From launchd's bare `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the login shell rebuilds the same 24 PATH entries as from a full environment. | None. The real `.app`-from-Finder check stays in M7. |
+| **S2** IME + keys | **Waiting for a manual test** (Telex, Japanese, box-drawing gaps, Retina, traffic lights). | **R8 confirmed:** GPUI `Modifiers` has one `alt` flag, no left/right split. Plain Option-as-Meta uses `Keystroke.key` (base key) vs `key_char` (composed char). Left/right sides need an `NSEvent` flags-changed monitor reading the device-dependent masks, in `app/macos.rs`. |
+| **Toolchain** | Xcode 26 no longer bundles the Metal compiler: `xcrun metal` fails with "missing Metal Toolchain". | **D9 / README:** install it with `xcodebuild -downloadComponent MetalToolchain`. Until then, dev builds use GPUI's `runtime_shaders` feature; release bundles must use precompiled shaders. |
+
+GPUI 0.3.0 API notes from the spikes: `FocusHandle::focus(window, cx)` takes both arguments; custom elements get `IntoElement` through a blanket impl (do not implement it); `cx.open_window` returns a task (`.detach_and_log_err(cx)`).
+
 Spikes live in `spikes/` (excluded from the workspace). Their results are added to this file, then the spikes are deleted at the end of M1.
 
 ---
@@ -178,9 +191,12 @@ Fonts: JetBrains Mono 2.304 and Inter 4.1 (both SIL OFL 1.1, licenses shipped in
 Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, launch on macOS, tick the boxes here, commit (conventional message), send you a summary plus things to try by hand, then **wait for your OK**.
 
 ### M0 — Toolchain and spikes (throwaway)
-- [ ] Install rustup with Rust 1.100.0 and both Apple targets (after **Q1**); `git init` the repo
-- [ ] S1 grid paint perf + metrics, S2 IME + Option keys, S3 PTY reader loop + OSC + exit code, S4 Finder PATH; check R6 (macOS 13)
-- [ ] Record results in §3; change decisions if a spike fails (I'll stop and tell you)
+- [x] Install rustup with Rust 1.100.0 and both Apple targets (after **Q1**); `git init` the repo
+- [x] Fonts: JetBrains Mono 2.304 and Inter 4.1 (OFL) downloaded from their official GitHub releases into `assets/fonts/`
+- [x] S1 grid paint perf + metrics, S3 PTY reader loop + OSC + exit code, S4 Finder PATH, R6 (macOS 13)
+- [ ] S2 IME + Option keys: needs the manual test
+- [ ] Metal Toolchain: install or keep `runtime_shaders` (your decision)
+- [x] Record results in §3; change decisions if a spike fails (I'll stop and tell you)
 - Files: `spikes/*` only. **Done when:** I show you the 4 spike results and you agree with any changes to the plan.
 
 ### M1 — Window + one terminal
