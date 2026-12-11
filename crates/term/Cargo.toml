@@ -1,0 +1,16 @@
+[package]
+name = "term"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+futures.workspace = true
+libc.workspace = true
+theme.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

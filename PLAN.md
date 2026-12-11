@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **Phase 3 in progress (M0: toolchain and spikes)**. Plan approved 2026-12-11.
+Status: **M1 implemented, waiting for your hand test and OK** (M0 done). Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -107,7 +107,7 @@ GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 | **S3** PTY reader loop | **Pass** on the real login zsh (with the user's oh-my-zsh): OSC 133 `A`/`C`/`D;code` for every command, `false` gives `D;1`, OSC 7 follows `cd`, BEL arrives, truecolor cell parsed, `tcgetpgrp` flags only real commands (`sleep 1`) as running, `exit 3` reaped as 3, reader sees EOF after exit. | **D3:** alacritty's `tty::new` puts the master fd in `O_NONBLOCK` mode for its own poll loop. Our blocking reader/writer threads must clear `O_NONBLOCK` right after spawning. **D6:** OSC 7 can arrive twice per prompt (user frameworks emit it too), so cwd updates are de-duplicated. |
 | **S1** grid paint (debug + release) | **Pass.** 4 panels of 92×21 cells, every row reshaped every frame with 12 colour runs per row: release build runs at the display's full 120 Hz. Panels cost about 0.13 ms each; a fixed cost of about 3 ms per frame lands on whichever panel paints first (not tied to focus or content). Total about 3.3 ms of the 8.3 ms budget. | **D2:** compute font metrics (`resolve_font`, `advance`) once per font change, not in every paint, which is the likely source of the fixed cost. |
 | **S4** Finder PATH | **Pass.** From launchd's bare `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the login shell rebuilds the same 24 PATH entries as from a full environment. | None. The real `.app`-from-Finder check stays in M7. |
-| **S2** IME + keys | **Waiting for a manual test** (Telex, Japanese, box-drawing gaps, Retina, traffic lights). | **R8 confirmed:** GPUI `Modifiers` has one `alt` flag, no left/right split. Plain Option-as-Meta uses `Keystroke.key` (base key) vs `key_char` (composed char). Left/right sides need an `NSEvent` flags-changed monitor reading the device-dependent masks, in `app/macos.rs`. |
+| **S2** IME + keys | **Moved into the M1 hand test** (Telex, Japanese, box-drawing gaps, Retina, traffic lights). | **R8 confirmed:** GPUI `Modifiers` has one `alt` flag, no left/right split. Plain Option-as-Meta uses `Keystroke.key` (base key) vs `key_char` (composed char). Left/right sides need an `NSEvent` flags-changed monitor reading the device-dependent masks, in `app/macos.rs`. |
 | **Toolchain** | Xcode 26 no longer bundles the Metal compiler: `xcrun metal` fails with "missing Metal Toolchain". | **D9 / README:** install it with `xcodebuild -downloadComponent MetalToolchain`. Until then, dev builds use GPUI's `runtime_shaders` feature; release bundles must use precompiled shaders. |
 
 GPUI 0.3.0 API notes from the spikes: `FocusHandle::focus(window, cx)` takes both arguments; custom elements get `IntoElement` through a blanket impl (do not implement it); `cx.open_window` returns a task (`.detach_and_log_err(cx)`).
@@ -194,18 +194,22 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [x] Install rustup with Rust 1.100.0 and both Apple targets (after **Q1**); `git init` the repo
 - [x] Fonts: JetBrains Mono 2.304 and Inter 4.1 (OFL) downloaded from their official GitHub releases into `assets/fonts/`
 - [x] S1 grid paint perf + metrics, S3 PTY reader loop + OSC + exit code, S4 Finder PATH, R6 (macOS 13)
-- [ ] S2 IME + Option keys: needs the manual test
-- [ ] Metal Toolchain: install or keep `runtime_shaders` (your decision)
+- [x] S2 IME + Option keys: folded into the M1 hand test (Telex and Japanese in the real terminal view)
+- [x] Metal Toolchain installed (`xcodebuild -downloadComponent MetalToolchain`, metal 32023.864); shaders are precompiled again
 - [x] Record results in §3; change decisions if a spike fails (I'll stop and tell you)
 - Files: `spikes/*` only. **Done when:** I show you the 4 spike results and you agree with any changes to the plan.
 
 ### M1 — Window + one terminal
-- [ ] Workspace skeleton (5 crates), `theme` tokens, embedded fonts
-- [ ] Window 1440×900, transparent title bar + traffic lights, 40 px title bar content with drag area and double-click to zoom
-- [ ] `term`: spawn, reader/writer threads, resize, login shell env; `TerminalSession` + `TerminalView` + element (colors, bold/italic/underline, cursor, wide chars, box-drawing)
-- [ ] Keyboard encoding, Cmd C/V with bracketed paste, selection, scrollback with trackpad scrolling, mouse reporting, IME preedit inline at the cursor
-- [ ] Debounced resize of grid + PTY on window resize
-- Tests: env builder, key/mouse encoders, OSC scanner, theme contrast ≥ 4.5:1.
+- [x] Workspace skeleton (5 crates), `theme` tokens, embedded fonts
+- [x] Window 1440×900, transparent title bar + traffic lights, 40 px title bar content with drag area and double-click to zoom
+- [x] `term`: spawn, reader/writer threads, resize, login shell env; `TerminalSession` + `TerminalView` + element (colors, bold/italic/underline, cursor, wide chars, box-drawing)
+- [x] Keyboard encoding, Cmd C/V with bracketed paste, selection, scrollback with trackpad scrolling, mouse reporting, IME preedit inline at the cursor
+- [x] Debounced resize of grid + PTY on window resize
+- [x] Exited shell keeps the tab with "Process exited with code N. Press Enter to restart." (Q3)
+- [ ] Hand test by you (see "Done when")
+- Tests: env builder, key/mouse encoders, OSC scanner, theme contrast ≥ 4.5:1. **Added:** PTY integration tests (exit code, bell, OSC through the real reader, device-status replies, resize, typed input), palette, snapshot colours and wide characters, box-drawing geometry. 35 tests pass.
+- Deferred, with a home: left/right-specific Option-as-Meta needs the AppKit modifier monitor (M7, with settings); holding a letter currently follows macOS press-and-hold (accent menu) instead of key repeat, revisit in M7.
+- Theme finding: faint text `#8B9099` on the focused tab row `#262A31` is 4.49:1, so focused rows use the muted token for meta text (tested).
 - **Done when:** `cargo run -p app` opens one panel with a login zsh. `vim`, `htop`, `less`, `git log`, `tmux` and the truecolor `printf` render correctly; Telex input composes inline; resizing the window reflows; trackpad scrolling works.
 
 ### M2 — Tabs + sidebar + persistence
@@ -236,6 +240,7 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [ ] Collapsed rail (60 px) with a 150 ms animation (none when Reduce Motion is on), group tiles, status dots, tooltips; ⌘B
 - [ ] Command palette (⌘K): nucleo fuzzy search over tabs/groups/commands, ↑/↓/Enter/Esc, Tab to filter by group; ⌥1–9 jumps to tabs; ⌘G move to group
 - [ ] Native menu bar (App, Shell, Edit, View, Window, Help) wired to actions; keymap file; ⌘+/⌘−/⌘0 font size
+- [ ] Cmd-click opens URLs (`linkify`) and file paths
 - [ ] "Move group to new window" (multi-window session, see **Q4**)
 - [ ] Quit (⌘Q) asks only if a foreground process is running
 - Tests: palette ranking/filtering, keymap parsing, every menu item maps to a registered action.

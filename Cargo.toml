@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/app", "crates/model", "crates/term", "crates/theme", "crates/ui"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace.dependencies]
+term = { path = "crates/term" }
+theme = { path = "crates/theme" }
+ui = { path = "crates/ui" }
+
+# GPUI: official crates.io release from github.com/zed-industries/gpui, tag v0.3.0
+# (commit 531fd5df2f7fb9c6f8406f885c5254dfa5755ba9). Upgrade only deliberately.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+
+alacritty_terminal = "=0.26.0"
+anyhow = "1.0.105"
+futures = "0.3.34"
+libc = "0.2.191"
+serde = { version = "1.0.230", features = ["derive"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[profile.dev.package."*"]
+opt-level = 2

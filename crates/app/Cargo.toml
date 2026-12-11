@@ -1,0 +1,22 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vertical-tab-terminal"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+theme.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ui.workspace = true
+
+[lints]
+workspace = true
