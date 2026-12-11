@@ -7,7 +7,8 @@ use gpui::App;
 use ui::assets::Assets;
 use ui::settings::Settings;
 use ui::store::{SessionStore, data_dir, home_dir};
-use ui::{Quit, ToggleSecureKeyboardEntry, keymap, menus, windows};
+use ui::terminal_session::IntegrationDir;
+use ui::{Quit, ToggleSecureKeyboardEntry, keymap, menus, notify, windows};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -26,6 +27,18 @@ fn main() {
             let data = data_dir();
             let (store, sessions) = SessionStore::load(data.clone(), home_dir());
             cx.set_global(store);
+            // Shell integration scripts live next to the session; shells start without
+            // integration if they cannot be written.
+            let integration = data.join("shell-integration");
+            let installed = match term::integration::install(&integration) {
+                Ok(()) => Some(integration),
+                Err(error) => {
+                    tracing::warn!(%error, "shell integration not installed");
+                    None
+                }
+            };
+            cx.set_global(IntegrationDir(installed));
+            cx.on_system_notification_response(notify::handle_response);
 
             let bindings = keymap::load(Some(&data), cx);
             cx.bind_keys(bindings);

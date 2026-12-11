@@ -397,3 +397,59 @@ fn move_group_to_new_window_keeps_its_running_terminals(cx: &mut TestAppContext)
         "same running terminal"
     );
 }
+
+/// Advances the simulated clock so the 1s poll runs, after giving real processes time.
+fn let_time_pass(cx: &mut VisualTestContext, real: std::time::Duration) {
+    std::thread::sleep(real);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1100));
+    cx.run_until_parked();
+}
+
+fn wait_for(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContext) -> bool) -> bool {
+    for _ in 0..100 {
+        if done(cx) {
+            return true;
+        }
+        let_time_pass(cx, std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+#[gpui::test]
+fn status_follows_commands_without_shell_integration(cx: &mut TestAppContext) {
+    use model::TabStatus;
+    let (_h, ws, cx) = open(cx, 2);
+    let tab = session(&ws, cx).layout.focused;
+    let terminal = ws.read_with(cx, |ws, _| ws.terminal(tab).cloned()).unwrap();
+    let status = |cx: &mut VisualTestContext| session(&ws, cx).tab(tab).unwrap().status;
+
+    terminal.read_with(cx, |t, _| t.write(b"sleep 2\r".to_vec()));
+    assert!(
+        wait_for(cx, |cx| status(cx) == TabStatus::Running),
+        "sleep shows Running"
+    );
+    assert!(
+        wait_for(cx, |cx| status(cx) == TabStatus::Idle),
+        "back to Idle when it ends (no exit code without integration)"
+    );
+
+    // A bell in a hidden tab shows Bell until that tab is focused.
+    let other = tab_ids(&ws, cx).into_iter().find(|t| *t != tab).unwrap();
+    let other_terminal = ws.read_with(cx, |ws, _| ws.terminal(other).cloned()).unwrap();
+    other_terminal.read_with(cx, |t, _| t.write(b"printf '\\a'\r".to_vec()));
+    assert!(wait_for(cx, |cx| session(&ws, cx).tab(other).unwrap().status
+        == TabStatus::Bell));
+    ws.update_in(cx, |ws, window, cx| ws.activate_tab(other, window, cx));
+    assert_ne!(
+        session(&ws, cx).tab(other).unwrap().status,
+        TabStatus::Bell,
+        "focus clears the bell"
+    );
+
+    terminal.read_with(cx, |t, _| t.write(b"exit 3\r".to_vec()));
+    assert!(
+        wait_for(cx, |cx| status(cx) == TabStatus::Error { code: 3 }),
+        "shell exit code becomes the status"
+    );
+}

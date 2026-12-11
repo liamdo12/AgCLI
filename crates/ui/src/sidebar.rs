@@ -3,9 +3,9 @@
 //! Supports drag and drop and full keyboard navigation.
 
 use gpui::{
-    AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div,
-    prelude::*, px, radians, rgb, svg,
+    AnimationExt as _, AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Transformation,
+    Window, div, prelude::*, px, radians, rgb, svg,
 };
 use model::{Group, GroupId, Tab, TabDrop, TabId, TabStatus};
 
@@ -605,8 +605,21 @@ pub(crate) fn status_icon(status: TabStatus) -> AnyElement {
             .justify_center()
     };
     match status {
+        // Pulses while running; GPUI shows it steady when "Reduce motion" is on.
         TabStatus::Running => frame()
-            .child(div().size(px(8.)).rounded_full().bg(rgb(theme::status::RUNNING)))
+            .child(
+                div()
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(rgb(theme::status::RUNNING))
+                    .with_animation(
+                        "running-pulse",
+                        gpui::Animation::new(std::time::Duration::from_millis(1200))
+                            .repeat()
+                            .with_easing(gpui::pulsating_between(0.35, 1.0)),
+                        |dot, t| dot.opacity(t),
+                    ),
+            )
             .into_any_element(),
         TabStatus::Error { .. } => frame()
             .child(icon_el(icon::ERROR, theme::status::ERROR, 14.))

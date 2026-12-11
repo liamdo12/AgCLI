@@ -7,6 +7,7 @@ mod group_menu;
 pub mod keymap;
 mod macos;
 pub mod menus;
+pub mod notify;
 mod palette;
 mod rail;
 pub mod settings;

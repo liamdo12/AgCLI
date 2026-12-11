@@ -112,7 +112,7 @@ impl TerminalView {
                     cx.emit(TerminalViewEvent::TitleChanged);
                     cx.notify();
                 }
-                SessionEvent::Bell => {}
+                SessionEvent::Bell | SessionEvent::StatusChanged(_) => {}
             }),
             cx.on_focus_in(&focus, window, |this, _, cx| this.focus_changed(true, cx)),
             cx.on_focus_out(&focus, window, |this, _, _, cx| this.focus_changed(false, cx)),

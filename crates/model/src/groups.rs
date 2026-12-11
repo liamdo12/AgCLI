@@ -116,6 +116,7 @@ impl Session {
             cwd: cwd.clone(),
             custom_title: None,
             status: TabStatus::Idle,
+            status_under_bell: TabStatus::Idle,
         });
         let mut effects = self.new_group(&[tab], cwd.clone(), ids).unwrap_or_default();
         self.show_in_focused_panel(tab);
@@ -159,6 +160,7 @@ impl Session {
                 cwd: cwd.clone(),
                 custom_title: None,
                 status: TabStatus::Idle,
+                status_under_bell: TabStatus::Idle,
             });
             effects.push(Effect::SpawnTab { tab, cwd });
         }

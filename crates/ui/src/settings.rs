@@ -21,6 +21,10 @@ pub struct Settings {
     pub scrollback_lines: usize,
     /// Shell program; `None` uses `$SHELL`.
     pub shell: Option<String>,
+    /// Inject the zsh/bash/fish integration (status and folder reporting).
+    pub shell_integration: bool,
+    /// Post a macOS notification when a hidden tab rings its bell.
+    pub bell_notifications: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +36,8 @@ impl Default for Settings {
             option_as_meta: OptionAsMeta::None,
             scrollback_lines: 10_000,
             shell: None,
+            shell_integration: true,
+            bell_notifications: true,
         }
     }
 }

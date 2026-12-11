@@ -71,6 +71,9 @@ pub struct Tab {
     pub custom_title: Option<String>,
     #[serde(skip)]
     pub status: TabStatus,
+    /// The status a bell is covering; shown again when the bell is cleared.
+    #[serde(skip)]
+    pub status_under_bell: TabStatus,
 }
 
 impl Tab {
@@ -152,6 +155,7 @@ impl Session {
                 cwd,
                 custom_title: None,
                 status: TabStatus::Idle,
+                status_under_bell: TabStatus::Idle,
             }],
             layout: Layout {
                 shown: vec![id],

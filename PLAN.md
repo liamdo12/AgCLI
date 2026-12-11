@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M5 implemented, waiting for your hand test and OK** (M0–M4 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
+Status: **M6 implemented, waiting for your hand test and OK** (M0–M5 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -172,7 +172,7 @@ Key invariants in `model` (each one tested): `1 <= shown.len() <= 4`, `focused �
 | directories | 6.0.0 | config folders |
 | tracing / tracing-subscriber | 0.1.44 / 0.3.23 (`env-filter`) | logging |
 | nucleo-matcher | 0.3.1 | palette |
-| libproc | 0.15.0 | process name and cwd |
+| ~~libproc~~ | — | dropped in M6: its cwd lookup is not implemented on macOS; `libc` covers it |
 | libc | 0.2.191 | tcgetpgrp, waitpid, getpwuid |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6.5 / 0.3.2 / 0.3.2 | Dock bounce, NSWorkspace (same versions GPUI uses) |
 | notify | 9.0.0 | settings hot reload |
@@ -269,7 +269,7 @@ Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile un
 - [x] "Move group to new window" (multi-window session, see **Q4**): running terminals move with their tabs; new windows cascade
 - [x] Quit (⌘Q) asks only if a foreground process is running
 - [x] Click-level checks by computer use (2026-12-11): menu bar names, rail (tiles, badge, dots, `>_`, `+`), palette from the rail and sidebar search, "Collapse all groups" from the palette, sidebar toggle both ways, "Move group to new window" (cascaded window, same running shell). Found and fixed: the rail tooltip stayed over the palette backdrop; a moved group's window opened exactly on top of the first one.
-- [ ] Hand test by you (see "Done when")
+- [x] Hand test by you (2026-12-11): Cmd-click links, every menu and Secure Keyboard Entry, quit confirmation, ⌥1–9, font size, ⌘G and rename, multi-window restore all confirmed
 - Decisions made in M5 (tell me if you want them different):
   - Clicking a group tile in the rail opens the group's first tab; tiles show the tab count, coloured red/amber when a tab has an error or bell.
   - "Settings" is left out of the palette until ⌘, works in M7 (G4).
@@ -280,10 +280,20 @@ Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile un
 - **Done when:** everything in "Keyboard shortcuts" works from both the keyboard and the menu bar.
 
 ### M6 — Status detection, shell integration, notifications
-- [ ] zsh/bash/fish integration scripts + injection (D7); OSC 7 cwd + `libproc` fallback; OSC 133 status
-- [ ] Foreground probe (`tcgetpgrp`, `libproc` name); Running/Idle/Done/Error/Bell per **Q2**; `exit N` meta
-- [ ] Bell in a hidden tab → system notification (setting) + Dock bounce once; Secure Keyboard Entry toggle; pulsing dot (static when Reduce Motion is on)
-- Tests: StatusMachine transitions, OSC 7 URL decoding (percent-encoding, host), integration script install, zsh integration smoke test (spawn `zsh -i` headless, assert 133 marks).
+- [x] zsh/bash/fish integration scripts + injection (D7); OSC 7 cwd + process-table fallback; OSC 133 status
+- [x] Foreground probe (`tcgetpgrp`, process name); Running/Idle/Done/Error/Bell per **Q2**; `exit N` meta
+- [x] Bell in a hidden tab → system notification (setting `bell_notifications`, default on) + Dock bounce once; clicking the notification opens the tab; Secure Keyboard Entry toggle (done in M5); pulsing dot (static when Reduce Motion is on)
+- [x] A cleared bell shows the status it was covering again (Done/Error/Running), not Idle
+- [x] Click-level check (2026-12-11): the dev app starts your own zsh (oh-my-zsh prompt) with integration injected; all four scripts installed in the data folder
+- [ ] Hand test by you (see "Done when")
+- Plan changes made in M6 (reasons):
+  - **D7, bash:** `ENV` + `--posix` does not work with macOS's bash 3.2 (it ignores `ENV`; verified in a PTY), so bash starts with `--rcfile` pointing at our script, which reads the user's login files itself.
+  - **D6 / §5:** the `libproc` crate does not implement the cwd lookup on macOS, so `proc_pidinfo(PROC_PIDVNODEPATHINFO)` and `proc_name` are called through `libc`; `libproc` is no longer a dependency.
+- Decisions made in M6 (tell me if you want them different):
+  - Notifications are posted for bells in tabs that are not on screen (as the spec says), not for visible but unfocused panels.
+  - macOS only allows notifications from an app bundle: under `cargo run` the Dock still bounces but no notification appears; use `scripts/dev-bundle.sh --open` or the bundled app.
+  - Without shell integration (other shells, or `shell_integration` off), a finished command shows Idle, because its exit code is unknown; the shell's own exit still shows Done/Error.
+- Tests: StatusMachine transitions, OSC 7 URL decoding (percent-encoding, host), integration script install, zsh integration smoke test (spawn `zsh -i` headless, assert 133 marks). **Added:** the same smoke test for macOS bash 3.2 (and fish when installed), per-shell injection arguments, process cwd/name lookup, notification tag round trip, bell restoring the covered status, and a headless UI test (Running then Idle via `tcgetpgrp`, hidden-tab bell cleared on focus, `exit 3` → Error 3). 145 tests pass in total.
 - **Done when:** `sleep 5` shows Running then Done; `false` shows Error `exit 1`; `printf '\a'` in a hidden tab shows Bell and notifies; `cd /tmp` updates cwd.
 
 ### M7 — Settings, bundling, acceptance
@@ -314,7 +324,7 @@ Every gap found so far has an owner milestone; each one is ticked here when it i
 | G2 ✅ fixed in M5 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
 | G3 ✅ fixed in M5 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
 | G4 (toggle ✅ M5) | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. The toggle works since M5; ⚙ is left. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
-| G5 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
+| G5 ✅ fixed in M6 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
 | G6 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
 | G7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |
 | G8 | Palette search does not fold Vietnamese diacritics ("viet" does not find "Việt"; typing "việt" does). | M5 | Fold diacritics on both sides before matching (small mapping, no new dependency). | M7 |

@@ -155,13 +155,20 @@ impl Session {
                 vec![Effect::Persist]
             }
             Command::SetStatus { tab, status } => {
-                self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?.status = status;
+                let t = self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?;
+                // A bell stays visible until the tab is focused; remember what is under it.
+                if t.status == TabStatus::Bell && status != TabStatus::Bell {
+                    t.status_under_bell = status;
+                } else {
+                    t.status = status;
+                }
                 Vec::new()
             }
             Command::Bell(tab) => {
                 let focused = self.layout.focused == tab;
                 let t = self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?;
-                if !focused {
+                if !focused && t.status != TabStatus::Bell {
+                    t.status_under_bell = t.status;
                     t.status = TabStatus::Bell;
                 }
                 Vec::new()
@@ -230,6 +237,7 @@ impl Session {
                 cwd: cwd.clone(),
                 custom_title: None,
                 status: TabStatus::Idle,
+                status_under_bell: TabStatus::Idle,
             },
         );
         self.replace_focused(id);
@@ -313,7 +321,7 @@ impl Session {
         if let Some(tab) = self.tab_mut(id)
             && tab.status == TabStatus::Bell
         {
-            tab.status = TabStatus::Idle;
+            tab.status = tab.status_under_bell;
         }
     }
 }
@@ -663,5 +671,47 @@ mod tests {
         s.repair(&mut ids, "/home".into());
         assert_eq!(s.check(), Ok(()));
         assert_eq!(s.tabs[0].id, TabId(11));
+    }
+}
+
+#[cfg(test)]
+mod bell_tests {
+    use super::*;
+
+    #[test]
+    fn clearing_a_bell_restores_the_status_it_covered() {
+        let mut ids = IdGen::default();
+        let mut s = Session::new(&mut ids, "/".into());
+        s.apply(
+            Command::NewTab {
+                group: None,
+                cwd: "/".into(),
+            },
+            &mut ids,
+        )
+        .unwrap();
+        let hidden = s.tabs[0].id;
+        s.apply(
+            Command::SetStatus {
+                tab: hidden,
+                status: TabStatus::Error { code: 2 },
+            },
+            &mut ids,
+        )
+        .unwrap();
+        s.apply(Command::Bell(hidden), &mut ids).unwrap();
+        assert_eq!(s.tab(hidden).unwrap().status, TabStatus::Bell);
+        // The command status changes while the bell is showing: remembered underneath.
+        s.apply(
+            Command::SetStatus {
+                tab: hidden,
+                status: TabStatus::Running,
+            },
+            &mut ids,
+        )
+        .unwrap();
+        assert_eq!(s.tab(hidden).unwrap().status, TabStatus::Bell);
+        s.apply(Command::Activate(hidden), &mut ids).unwrap();
+        assert_eq!(s.tab(hidden).unwrap().status, TabStatus::Running);
     }
 }

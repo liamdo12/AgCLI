@@ -26,3 +26,13 @@ pub fn set_secure_keyboard_entry(on: bool) {
     #[cfg(not(target_os = "macos"))]
     let _ = on;
 }
+
+/// Bounces the Dock icon once (no-op while the app is active).
+pub fn request_user_attention() {
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        use objc2_app_kit::{NSApplication, NSRequestUserAttentionType};
+        let app = NSApplication::sharedApplication(mtm);
+        app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
+    }
+}

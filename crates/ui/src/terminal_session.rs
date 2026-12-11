@@ -6,16 +6,28 @@ use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt, StreamExt};
-use gpui::{Context, EventEmitter, Task};
+use gpui::{Context, EventEmitter, Global, Task};
+use term::status::{Status, StatusInput, StatusMachine};
 use term::{ShellEvent, ShellSpec, SpawnOptions, TermEvent, TermSize, TerminalCore};
 
 use crate::settings::Settings;
+
+/// Folder the shell integration scripts were installed in (set at startup).
+#[derive(Clone, Debug, Default)]
+pub struct IntegrationDir(pub Option<PathBuf>);
+
+impl Global for IntegrationDir {}
+
+/// How often to check the foreground process (shells without integration) and the
+/// working directory (shells that do not send OSC 7).
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Events other views react to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
     TitleChanged,
     Bell,
+    StatusChanged(Status),
     Exited(Option<i32>),
 }
 
@@ -24,7 +36,11 @@ pub struct TerminalSession {
     title: Option<String>,
     cwd: Option<PathBuf>,
     exit_code: Option<Option<i32>>,
+    status: StatusMachine,
+    /// The shell reported its folder with OSC 7, so polling the cwd is not needed.
+    osc7_seen: bool,
     _events: Task<()>,
+    _poll: Task<()>,
 }
 
 impl EventEmitter<SessionEvent> for TerminalSession {}
@@ -44,11 +60,24 @@ pub struct StartedShell {
 impl TerminalSession {
     /// Starts the shell. Separate from [`TerminalSession::new`] so a failure to spawn
     /// can be reported instead of creating a broken tab.
-    pub fn start(cwd: Option<PathBuf>, settings: &Settings) -> std::io::Result<StartedShell> {
+    pub fn start(
+        cwd: Option<PathBuf>,
+        settings: &Settings,
+        integration_dir: Option<&std::path::Path>,
+    ) -> std::io::Result<StartedShell> {
+        let mut shell = ShellSpec::login(settings.shell.as_deref());
+        let mut extra_env = std::collections::HashMap::new();
+        if settings.shell_integration
+            && let Some(dir) = integration_dir
+            && let Some(injection) = term::integration::prepare(&shell, dir, &|k| std::env::var(k).ok())
+        {
+            shell.args = injection.args;
+            extra_env = injection.env;
+        }
         let options = SpawnOptions {
-            shell: ShellSpec::login(settings.shell.as_deref()),
+            shell,
             cwd: cwd.clone(),
-            extra_env: Default::default(),
+            extra_env,
             scrollback_lines: settings.scrollback_lines,
         };
         let (tx, events) = futures::channel::mpsc::unbounded();
@@ -89,12 +118,24 @@ impl TerminalSession {
             }
         });
 
+        let poll = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                if this.update(cx, |session, cx| session.poll(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+
         Self {
             core,
             title: None,
             cwd,
             exit_code: None,
+            status: StatusMachine::default(),
+            osc7_seen: false,
             _events: events,
+            _poll: poll,
         }
     }
 
@@ -116,15 +157,19 @@ impl TerminalSession {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 }
                 TermEvent::Shell(ShellEvent::Cwd(path)) => {
-                    if self.cwd.as_ref() != Some(&path) {
-                        self.cwd = Some(path);
-                        cx.emit(SessionEvent::TitleChanged);
-                    }
+                    self.osc7_seen = true;
+                    self.set_cwd(path, cx);
                 }
-                TermEvent::Shell(_) => {}
+                TermEvent::Shell(ShellEvent::PromptStart) => self.feed(StatusInput::PromptStart, cx),
+                TermEvent::Shell(ShellEvent::CommandStart) => self.feed(StatusInput::CommandStart, cx),
+                TermEvent::Shell(ShellEvent::CommandFinished { exit_code }) => {
+                    self.feed(StatusInput::CommandFinished(exit_code), cx)
+                }
+                TermEvent::Shell(ShellEvent::InputStart) => {}
                 TermEvent::Exited(code) => {
                     tracing::info!(?code, "shell exited");
                     self.exit_code = Some(code);
+                    self.feed(StatusInput::ShellExited(code), cx);
                     cx.emit(SessionEvent::Exited(code));
                     repaint = true;
                 }
@@ -133,6 +178,49 @@ impl TerminalSession {
         if repaint {
             cx.notify();
         }
+    }
+
+    fn feed(&mut self, input: StatusInput, cx: &mut Context<Self>) {
+        if self.status.apply(input) {
+            cx.emit(SessionEvent::StatusChanged(self.status.status()));
+        }
+    }
+
+    fn set_cwd(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.cwd.as_ref() != Some(&path) {
+            self.cwd = Some(path);
+            cx.emit(SessionEvent::TitleChanged);
+        }
+    }
+
+    /// Fallbacks for shells without integration: the foreground process decides
+    /// Running, and the shell's folder is read from the process table.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.exit_code.is_some() {
+            return;
+        }
+        if !self.status.is_integrated() {
+            let running = self.core.has_foreground_job();
+            self.feed(StatusInput::ForegroundJob(running), cx);
+        }
+        if !self.osc7_seen
+            && let Some(cwd) = term::process::cwd(self.core.shell_pid() as i32)
+        {
+            self.set_cwd(cwd, cx);
+        }
+    }
+
+    /// What the tab is doing (Running / Done / Error / Idle).
+    pub fn status(&self) -> Status {
+        self.status.status()
+    }
+
+    /// Name of the program in front, if it is not the shell (e.g. `vim`).
+    pub fn foreground_program(&self) -> Option<String> {
+        let pgid = self.core.foreground_pgid()?;
+        (pgid != self.core.shell_pid() as i32)
+            .then(|| term::process::name(pgid))
+            .flatten()
     }
 
     pub fn core(&self) -> &TerminalCore {

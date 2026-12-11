@@ -181,7 +181,10 @@ impl Workspace {
     fn spawn_terminal(&mut self, tab: TabId, cwd: PathBuf, cx: &mut Context<Self>) {
         let settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
         let cwd = if cwd.is_dir() { cwd } else { home_dir() };
-        let terminal = match TerminalSession::start(Some(cwd), &settings) {
+        let integration = cx
+            .try_global::<crate::terminal_session::IntegrationDir>()
+            .and_then(|d| d.0.clone());
+        let terminal = match TerminalSession::start(Some(cwd), &settings, integration.as_deref()) {
             Ok(started) => {
                 let session = cx.new(|cx| TerminalSession::new(started, cx));
                 return self.adopt_terminal(tab, session, cx);
@@ -202,15 +205,26 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let command = match event {
-            SessionEvent::Bell => Command::Bell(tab),
-            SessionEvent::Exited(code) => Command::SetStatus {
+            SessionEvent::Bell => {
+                if !self.session.is_shown(tab)
+                    && let Some(t) = self.session.tab(tab)
+                {
+                    let title = display_title(t);
+                    let detail = t
+                        .group
+                        .and_then(|g| self.session.group(g))
+                        .map(|g| format!("{} · {}", g.name, display_path(&t.cwd)))
+                        .unwrap_or_else(|| display_path(&t.cwd));
+                    crate::notify::bell(self.key, tab, &title, &detail, cx);
+                }
+                Command::Bell(tab)
+            }
+            SessionEvent::StatusChanged(status) => Command::SetStatus {
                 tab,
-                status: match code {
-                    Some(0) => TabStatus::Done,
-                    Some(code) => TabStatus::Error { code: *code },
-                    None => TabStatus::Error { code: -1 },
-                },
+                status: tab_status(*status),
             },
+            // The exit code arrives as a status change; the view shows the restart hint.
+            SessionEvent::Exited(_) => return,
             SessionEvent::TitleChanged => {
                 let s = session.read(cx);
                 let cwd = s.cwd().cloned();
@@ -432,6 +446,16 @@ impl Workspace {
     }
 }
 
+/// The model's status for a terminal status.
+pub(crate) fn tab_status(status: term::status::Status) -> TabStatus {
+    match status {
+        term::status::Status::Idle => TabStatus::Idle,
+        term::status::Status::Running => TabStatus::Running,
+        term::status::Status::Done => TabStatus::Done,
+        term::status::Status::Error { code } => TabStatus::Error { code },
+    }
+}
+
 /// The name shown for a tab: the program's title if it set one, else its folder.
 pub fn tab_title(program_title: Option<&str>, cwd: Option<&Path>) -> String {
     match program_title.map(str::trim).filter(|t| !t.is_empty()) {
@@ -466,9 +490,10 @@ impl Render for Workspace {
             Some(group) => format!("{} — {group}", display_title(focused)),
             None => display_title(focused),
         };
-        let running = self
-            .terminal(focused.id)
-            .is_some_and(|s| s.read(cx).exit_code().is_none() && s.read(cx).core().has_foreground_job());
+        let running = focused.status == TabStatus::Running
+            || self
+                .terminal(focused.id)
+                .is_some_and(|s| s.read(cx).status() == term::status::Status::Running);
         div()
             .size_full()
             .relative()

@@ -4,11 +4,14 @@
 
 mod core;
 pub mod input;
+pub mod integration;
 pub mod links;
 pub mod osc;
 pub mod palette;
+pub mod process;
 pub mod snapshot;
 pub mod spawn;
+pub mod status;
 
 pub use crate::core::{TermEvent, TermSize, TerminalCore, TerminalTerm};
 pub use osc::ShellEvent;
