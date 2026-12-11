@@ -31,9 +31,35 @@ impl Workspace {
         }
     }
 
-    /// Closes any tab (sidebar ✕ or the menu), stopping its process like ⌘W.
-    pub(crate) fn close_tab_by_id(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes a tab (⌘W, the sidebar ✕ or the menu). If it is running a program,
+    /// asks first, since closing stops the program.
+    pub(crate) fn request_close_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.tab_menu = None;
+        let running = self.terminal(tab).and_then(|s| {
+            let s = s.read(cx);
+            (s.exit_code().is_none() && s.core().has_foreground_job())
+                .then(|| s.foreground_program().unwrap_or_else(|| "a program".to_owned()))
+        });
+        let Some(program) = running else {
+            return self.close_tab_now(tab, window, cx);
+        };
+        let title = self.session.tab(tab).map(display_title).unwrap_or_default();
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("Close “{title}”?"),
+            Some(&format!("It is running {program}. Closing the tab stops it.")),
+            &["Close Tab", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, |ws, window, cx| ws.close_tab_now(tab, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn close_tab_now(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if self.renaming.as_ref().is_some_and(|r| r.tab == tab) {
             self.renaming = None;
         }
@@ -138,7 +164,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
         .child(
             item("tab-menu-close", "Close tab", "⌘W", theme::status::ERROR_TEXT)
                 .debug_selector(|| "tab-menu-close".to_owned())
-                .on_click(cx.listener(move |ws, _, window, cx| ws.close_tab_by_id(tab, window, cx))),
+                .on_click(cx.listener(move |ws, _, window, cx| ws.request_close_tab(tab, window, cx))),
         );
     Some(
         deferred(

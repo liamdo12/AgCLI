@@ -341,8 +341,7 @@ impl Workspace {
 
     fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.session.layout.focused;
-        self.apply(Command::CloseTab(tab), window, cx);
-        self.focus_terminal(window, cx);
+        self.request_close_tab(tab, window, cx);
     }
 
     fn focus_sidebar(&mut self, _: &FocusSidebar, window: &mut Window, cx: &mut Context<Self>) {

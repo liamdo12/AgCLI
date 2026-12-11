@@ -583,3 +583,37 @@ fn right_click_close_tab(cx: &mut TestAppContext) {
     assert!(session(&ws, cx).tab(tab).is_none());
     assert!(ws.read_with(cx, |ws, _| ws.tab_menu.is_none()));
 }
+
+#[gpui::test]
+fn closing_a_tab_that_runs_a_program_asks_first(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let tab = session(&ws, cx).layout.focused;
+    let terminal = ws.read_with(cx, |ws, _| ws.terminal(tab).cloned()).unwrap();
+    terminal.read_with(cx, |t, _| t.write(b"sleep 30\r".to_vec()));
+    assert!(wait_for(cx, |cx| terminal
+        .read_with(cx, |t, _| t.core().has_foreground_job())));
+
+    cx.simulate_keystrokes("cmd-w");
+    assert!(cx.has_pending_prompt(), "a running program makes ⌘W ask");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(session(&ws, cx).tab(tab).is_some(), "Cancel keeps the tab");
+
+    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_prompt_answer("Close Tab");
+    cx.run_until_parked();
+    assert!(session(&ws, cx).tab(tab).is_none(), "Close Tab closes it");
+
+    // An idle tab closes without asking.
+    let idle = session(&ws, cx).layout.focused;
+    let button = center_of(cx, format!("close-tab-{}", idle.0));
+    let before = tab_ids(&ws, cx).len();
+    cx.simulate_click(button, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(
+        tab_ids(&ws, cx).len(),
+        before,
+        "closing the last tab closes the window instead"
+    );
+}

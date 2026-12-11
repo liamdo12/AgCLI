@@ -577,7 +577,7 @@ fn tab_row(
                         .tooltip(|window, cx| crate::tooltip::Tooltip::text("Close tab", window, cx))
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             cx.stop_propagation();
-                            ws.close_tab_by_id(id, window, cx);
+                            ws.request_close_tab(id, window, cx);
                         }))
                         .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
                 ),
