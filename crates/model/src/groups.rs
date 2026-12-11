@@ -114,6 +114,7 @@ impl Session {
             group: None,
             title: String::new(),
             cwd: cwd.clone(),
+            custom_title: None,
             status: TabStatus::Idle,
         });
         let mut effects = self.new_group(&[tab], cwd.clone(), ids).unwrap_or_default();
@@ -156,6 +157,7 @@ impl Session {
                 group: None,
                 title: String::new(),
                 cwd: cwd.clone(),
+                custom_title: None,
                 status: TabStatus::Idle,
             });
             effects.push(Effect::SpawnTab { tab, cwd });

@@ -15,6 +15,7 @@ mod ids;
 mod layout;
 mod persist;
 mod session;
+mod window;
 
 pub use command::{Command, Effect, ModelError};
 pub use groups::{GroupSignals, TabDrop};

@@ -179,7 +179,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "model",
- "theme",
  "tracing",
  "tracing-subscriber",
  "ui",
@@ -2777,6 +2776,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
 
 [[package]]
+name = "linkify"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19ddb16a872aaef460efdefe77da5f20e12226d220580952710c4a9d60e1aa7c"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "linktime-proc-macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3126,6 +3134,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nucleo-matcher"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
+dependencies = [
+ "memchr",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -4958,6 +4976,7 @@ dependencies = [
  "alacritty_terminal",
  "futures",
  "libc",
+ "linkify",
  "theme",
  "tracing",
 ]
@@ -5314,6 +5333,9 @@ dependencies = [
  "futures",
  "gpui",
  "model",
+ "nucleo-matcher",
+ "serde",
+ "serde_json",
  "tempfile",
  "term",
  "theme",

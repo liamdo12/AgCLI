@@ -6,20 +6,24 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext as _, BorrowAppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window, div, prelude::*, px, rgb,
+    AnimationExt as _, AppContext as _, BorrowAppContext, Context, Entity, FocusHandle, Focusable,
+    IntoElement, ParentElement, Render, Styled, Subscription, Window, div, prelude::*, px, rgb,
 };
 use model::{Command, Direction, Effect, GroupId, Session, TabDrop, TabId, TabStatus};
 
 use crate::group_menu::GroupMenu;
+use crate::palette::PaletteMode;
 use crate::settings::Settings;
 use crate::store::{SessionStore, WindowKey, home_dir};
 use crate::terminal_session::{SessionEvent, TerminalSession};
 use crate::terminal_view::{TerminalView, TerminalViewEvent};
 use crate::title_bar::{TitleBarState, title_bar};
 use crate::{
-    CloseTab, FocusPanelDown, FocusPanelLeft, FocusPanelRight, FocusPanelUp, FocusSidebar, HideFocusedPanel,
-    NewGroup, NewTab, ShowBeside, ToggleGroupCollapse, sidebar, status_bar, tab_area,
+    CloseTab, CollapseAllGroups, DecreaseFontSize, FocusPanelDown, FocusPanelLeft, FocusPanelRight,
+    FocusPanelUp, FocusSidebar, HideFocusedPanel, IncreaseFontSize, JumpToTab1, JumpToTab2, JumpToTab3,
+    JumpToTab4, JumpToTab5, JumpToTab6, JumpToTab7, JumpToTab8, JumpToTab9, MoveGroupToNewWindow,
+    MoveTabToGroup, NewGroup, NewTab, OpenPalette, RenameTab, ResetFontSize, ShowBeside, ShowTabBeside,
+    ToggleGroupCollapse, ToggleSidebar, sidebar, status_bar, tab_area,
 };
 
 /// A tab's running shell, or why it could not start.
@@ -63,11 +67,28 @@ pub struct Workspace {
     pub(crate) drop_hint: Option<DropHint>,
     pub(crate) group_offer: Option<GroupOffer>,
     pub(crate) group_menu: Option<GroupMenu>,
+    pub(crate) palette: Option<crate::palette::Palette>,
+    /// The sidebar is collapsed to the 60px rail.
+    pub(crate) rail: bool,
+    /// Bumped on every sidebar toggle so the width animation restarts.
+    rail_toggles: usize,
 }
 
 impl Workspace {
     /// Opens a window's workspace, starting every tab's shell in its saved folder.
     pub fn new(key: WindowKey, session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_terminals(key, session, HashMap::new(), window, cx)
+    }
+
+    /// Like [`Workspace::new`], but tabs found in `existing` keep that running terminal
+    /// (used when a group moves to a new window).
+    pub fn with_terminals(
+        key: WindowKey,
+        session: Session,
+        mut existing: HashMap<TabId, Entity<TerminalSession>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.on_release(move |_, cx| SessionStore::remove_window(cx, key))
             .detach();
         let mut workspace = Self {
@@ -80,6 +101,9 @@ impl Workspace {
             drop_hint: None,
             group_offer: None,
             group_menu: None,
+            palette: None,
+            rail: false,
+            rail_toggles: 0,
         };
         let tabs: Vec<(TabId, PathBuf)> = workspace
             .session
@@ -88,7 +112,10 @@ impl Workspace {
             .map(|t| (t.id, t.cwd.clone()))
             .collect();
         for (tab, cwd) in tabs {
-            workspace.spawn_terminal(tab, cwd, cx);
+            match existing.remove(&tab) {
+                Some(terminal) => workspace.adopt_terminal(tab, terminal, cx),
+                None => workspace.spawn_terminal(tab, cwd, cx),
+            }
         }
         workspace.sync_views(window, cx);
         workspace.focus_terminal(window, cx);
@@ -121,10 +148,34 @@ impl Workspace {
                 }
                 Effect::Persist => SessionStore::update(cx, self.key, &self.session),
                 Effect::GroupCreated(group) => self.open_group_menu(group, window, cx),
+                Effect::OpenWindow(new) => {
+                    // Running terminals move with their tabs; nothing is restarted.
+                    let mut moving = HashMap::new();
+                    for tab in new.tabs.iter().map(|t| t.id) {
+                        self.views.remove(&tab);
+                        if let Some(TabTerminal::Running { session, .. }) = self.terminals.remove(&tab) {
+                            moving.insert(tab, session);
+                        }
+                    }
+                    crate::windows::open_workspace_window(*new, moving, cx);
+                }
             }
         }
         self.sync_views(window, cx);
         cx.notify();
+    }
+
+    fn adopt_terminal(&mut self, tab: TabId, session: Entity<TerminalSession>, cx: &mut Context<Self>) {
+        let subscription = cx.subscribe(&session, move |this, session, event, cx| {
+            this.on_session_event(tab, &session, event, cx);
+        });
+        self.terminals.insert(
+            tab,
+            TabTerminal::Running {
+                session,
+                _events: subscription,
+            },
+        );
     }
 
     fn spawn_terminal(&mut self, tab: TabId, cwd: PathBuf, cx: &mut Context<Self>) {
@@ -133,13 +184,7 @@ impl Workspace {
         let terminal = match TerminalSession::start(Some(cwd), &settings) {
             Ok(started) => {
                 let session = cx.new(|cx| TerminalSession::new(started, cx));
-                let subscription = cx.subscribe(&session, move |this, session, event, cx| {
-                    this.on_session_event(tab, &session, event, cx);
-                });
-                TabTerminal::Running {
-                    session,
-                    _events: subscription,
-                }
+                return self.adopt_terminal(tab, session, cx);
             }
             Err(error) => {
                 tracing::error!(%error, "failed to start shell");
@@ -280,6 +325,73 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The 280px sidebar or the 60px rail, with a 150ms width animation on toggle
+    /// (skipped when macOS "Reduce motion" is on).
+    fn render_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (from, to) = if self.rail {
+            (theme::size::SIDEBAR, theme::size::RAIL)
+        } else {
+            (theme::size::RAIL, theme::size::SIDEBAR)
+        };
+        let content = if self.rail {
+            crate::rail::render(self, cx).into_any_element()
+        } else {
+            sidebar::render(self, window, cx).into_any_element()
+        };
+        let panel = div().h_full().flex_none().overflow_hidden().child(content);
+        if self.rail_toggles == 0 {
+            return panel.w(px(to)).into_any_element();
+        }
+        panel
+            .with_animation(
+                ("side-panel-width", self.rail_toggles),
+                gpui::Animation::new(std::time::Duration::from_millis(150)).with_easing(gpui::ease_in_out),
+                move |el, t| el.w(px(from + (to - from) * t)),
+            )
+            .into_any_element()
+    }
+
+    /// Tabs whose terminal is running a program other than the shell.
+    pub fn running_tab_count(&self, cx: &gpui::App) -> usize {
+        self.terminals
+            .values()
+            .filter(|t| match t {
+                TabTerminal::Running { session, .. } => {
+                    let s = session.read(cx);
+                    s.exit_code().is_none() && s.core().has_foreground_job()
+                }
+                TabTerminal::Failed(_) => false,
+            })
+            .count()
+    }
+
+    pub(crate) fn toggle_rail(&mut self, cx: &mut Context<Self>) {
+        self.rail = !self.rail;
+        self.rail_toggles += 1;
+        cx.notify();
+    }
+
+    /// ⌥1–9: the n-th tab in sidebar order (1-based).
+    fn jump_to(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.session.tabs.get(n - 1).map(|t| t.id) {
+            self.activate_tab(tab, window, cx);
+        }
+    }
+
+    fn move_group_to_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(group) = self.session.focused_tab().group {
+            self.move_group_out(group, window, cx);
+        }
+    }
+
+    pub(crate) fn move_group_out(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_group_menu(window, cx);
+        if self.session.can_extract_group(group) {
+            self.apply(Command::ExtractGroup(group), window, cx);
+            self.focus_terminal(window, cx);
+        }
+    }
+
     /// The focused tab's live folder (from the shell) or its saved one.
     pub(crate) fn focused_cwd(&self, cx: &Context<Self>) -> Option<PathBuf> {
         let tab = self.session.focused_tab();
@@ -359,6 +471,7 @@ impl Render for Workspace {
             .is_some_and(|s| s.read(cx).exit_code().is_none() && s.read(cx).core().has_foreground_job());
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(theme::bg::APP))
@@ -393,6 +506,48 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &FocusPanelDown, window, cx| {
                 ws.focus_direction(Direction::Down, window, cx)
             }))
+            .on_action(
+                cx.listener(|ws, _: &OpenPalette, window, cx| ws.open_palette(PaletteMode::Main, window, cx)),
+            )
+            .on_action(cx.listener(|ws, _: &MoveTabToGroup, window, cx| {
+                ws.open_palette(PaletteMode::MoveToGroup, window, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &ShowTabBeside, window, cx| {
+                ws.open_palette(PaletteMode::ShowBeside, window, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &RenameTab, window, cx| {
+                let tab = ws.session.layout.focused;
+                ws.open_palette(PaletteMode::RenameTab(tab), window, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| ws.toggle_rail(cx)))
+            .on_action(cx.listener(|ws, _: &CollapseAllGroups, window, cx| {
+                ws.apply(Command::SetAllGroupsCollapsed(true), window, cx)
+            }))
+            .on_action(
+                cx.listener(|ws, _: &MoveGroupToNewWindow, window, cx| {
+                    ws.move_group_to_new_window(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &IncreaseFontSize, _, cx| {
+                    crate::settings::change_font_size(Some(1.0), cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &DecreaseFontSize, _, cx| {
+                    crate::settings::change_font_size(Some(-1.0), cx)
+                }),
+            )
+            .on_action(cx.listener(|_, _: &ResetFontSize, _, cx| crate::settings::change_font_size(None, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab1, window, cx| ws.jump_to(1, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab2, window, cx| ws.jump_to(2, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab3, window, cx| ws.jump_to(3, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab4, window, cx| ws.jump_to(4, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab5, window, cx| ws.jump_to(5, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab6, window, cx| ws.jump_to(6, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab7, window, cx| ws.jump_to(7, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab8, window, cx| ws.jump_to(8, window, cx)))
+            .on_action(cx.listener(|ws, _: &JumpToTab9, window, cx| ws.jump_to(9, window, cx)))
             .child(title_bar(TitleBarState {
                 title: title.into(),
                 running,
@@ -404,7 +559,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(sidebar::render(self, window, cx))
+                    .child(self.render_side_panel(window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -415,15 +570,17 @@ impl Render for Workspace {
                             .child(status_bar::render(self, cx)),
                     ),
             )
+            .children(crate::palette::render(self, cx))
     }
 }
 
 /// Title shown in the sidebar row and title bar.
 pub(crate) fn display_title(tab: &model::Tab) -> String {
-    if tab.title.trim().is_empty() {
+    let name = tab.display_name().trim();
+    if name.is_empty() {
         display_path(&tab.cwd)
     } else {
-        tab.title.clone()
+        name.to_owned()
     }
 }
 

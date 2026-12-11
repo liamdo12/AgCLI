@@ -7,10 +7,10 @@ use gpui::{
 };
 use model::MAX_SHOWN;
 
-use crate::ShowBeside;
 use crate::assets::icon;
 use crate::sidebar::icon_el;
 use crate::tooltip::Tooltip;
+use crate::{ShowBeside, ToggleSidebar};
 
 pub struct TitleBarState {
     pub title: SharedString,
@@ -74,10 +74,10 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
             }
         })
         .child(
-            // Wired with the collapsed rail in M5.
-            button("toggle-sidebar", false)
+            button("toggle-sidebar", true)
                 .tooltip(|window: &mut Window, cx: &mut App| Tooltip::text("Toggle sidebar (⌘B)", window, cx))
-                .child(icon_el(icon::SIDEBAR, theme::text::FAINT, 15.)),
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
+                .child(icon_el(icon::SIDEBAR, theme::text::SECONDARY, 15.)),
         )
         .child(
             div()

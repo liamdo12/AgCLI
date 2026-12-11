@@ -63,10 +63,22 @@ pub struct Tab {
     pub id: TabId,
     #[serde(default)]
     pub group: Option<GroupId>,
+    /// Title set by the program (OSC 0/2) or derived from the folder.
     pub title: String,
     pub cwd: PathBuf,
+    /// Name the user gave the tab; shown instead of `title` when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
     #[serde(skip)]
     pub status: TabStatus,
+}
+
+impl Tab {
+    /// The name shown in the sidebar and headers: the user's name, else the program's
+    /// title, else an empty string (callers fall back to the folder).
+    pub fn display_name(&self) -> &str {
+        self.custom_title.as_deref().unwrap_or(&self.title)
+    }
 }
 
 /// Sizes of the split panes as fractions of the tab area.
@@ -138,6 +150,7 @@ impl Session {
                 group: None,
                 title: String::new(),
                 cwd,
+                custom_title: None,
                 status: TabStatus::Idle,
             }],
             layout: Layout {

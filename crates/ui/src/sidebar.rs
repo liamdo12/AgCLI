@@ -172,6 +172,7 @@ fn search_button() -> impl IntoElement {
         .text_color(rgb(theme::text::MUTED))
         .cursor_pointer()
         .hover(|s| s.border_color(rgb(theme::border::POPOVER)))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenPalette), cx))
         .child(icon_el(icon::SEARCH, theme::text::MUTED, 14.))
         .child(div().flex_1().child("Search tabs"))
         .child(

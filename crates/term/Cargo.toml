@@ -9,6 +9,7 @@ license.workspace = true
 alacritty_terminal.workspace = true
 futures.workspace = true
 libc.workspace = true
+linkify.workspace = true
 theme.workspace = true
 tracing.workspace = true
 

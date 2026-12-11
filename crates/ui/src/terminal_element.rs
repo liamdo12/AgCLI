@@ -308,7 +308,7 @@ impl Element for TerminalElement {
             let term = session.core().term().lock();
             GridSnapshot::capture(&term)
         };
-        let state = layout(
+        let mut state = layout(
             &snapshot,
             inner.origin,
             &metrics,
@@ -316,6 +316,16 @@ impl Element for TerminalElement {
             marked.as_deref(),
             window,
         );
+        // Underline the link under the pointer while ⌘ is held.
+        if let Some(link) = self.view.read(cx).hovered_link {
+            let y = inner.origin.y + metrics.line_height * (link.row + 1) as f32 - px(2.);
+            let x = inner.origin.x + metrics.cell_width * link.start as f32;
+            let w = metrics.cell_width * link.end.saturating_sub(link.start) as f32;
+            state.box_rects.push((
+                Bounds::new(point(x, y), size(w, px(1.))),
+                rgb(theme::GroupColorToken::Blue.hex()).into(),
+            ));
+        }
         let cursor_bounds = state
             .preedit
             .as_ref()

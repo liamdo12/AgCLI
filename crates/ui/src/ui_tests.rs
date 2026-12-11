@@ -44,7 +44,7 @@ fn open(cx: &mut TestAppContext, tabs: usize) -> (Harness, Entity<Workspace>, &m
         let first = session.tabs[0].id;
         session.apply(Command::Activate(first), &mut store.ids).unwrap();
         cx.set_global(store);
-        cx.bind_keys(keymap::default_bindings());
+        cx.bind_keys(keymap::default_bindings(cx));
         session
     });
     let key = cx.update(|cx| {
@@ -260,4 +260,140 @@ fn dragging_the_gutter_resizes_and_saves_ratios(cx: &mut TestAppContext) {
     let columns = session(&ws, cx).layout.ratios.columns;
     assert!(columns < 0.45, "left column got narrower: {columns}");
     assert!(columns >= model::SplitRatios::MIN);
+}
+
+fn palette_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    ws.read_with(cx, |ws, _| ws.palette.is_some())
+}
+
+#[gpui::test]
+fn palette_searches_and_runs_commands(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let group = new_group(&ws, cx);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("cmd-k");
+    assert!(palette_open(&ws, cx));
+    cx.simulate_input("collapse all");
+    cx.simulate_keystrokes("enter");
+    assert!(!palette_open(&ws, cx), "running a command closes the palette");
+    assert!(session(&ws, cx).group(group).unwrap().collapsed);
+
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("escape");
+    assert!(!palette_open(&ws, cx), "Esc closes the palette");
+}
+
+#[gpui::test]
+fn palette_tab_key_filters_by_group(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 3);
+    let group = new_group(&ws, cx);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("cmd-k tab");
+    let items = ws.update(cx, |ws, cx| crate::palette::result_items(ws, cx));
+    let s = session(&ws, cx);
+    assert!(!items.is_empty());
+    for item in items {
+        match item {
+            crate::palette::PaletteItem::Tab(t) => assert_eq!(s.tab(t).unwrap().group, Some(group)),
+            other => panic!("only the group's tabs are listed, got {other:?}"),
+        }
+    }
+}
+
+#[gpui::test]
+fn cmd_g_moves_the_tab_to_a_group(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let group = new_group(&ws, cx);
+    cx.simulate_input("api");
+    cx.simulate_keystrokes("enter");
+    let ungrouped = session(&ws, cx)
+        .tabs
+        .iter()
+        .find(|t| t.group.is_none())
+        .unwrap()
+        .id;
+    ws.update_in(cx, |ws, window, cx| ws.activate_tab(ungrouped, window, cx));
+    cx.simulate_keystrokes("cmd-g");
+    cx.simulate_input("api");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(session(&ws, cx).tab(ungrouped).unwrap().group, Some(group));
+}
+
+#[gpui::test]
+fn rename_tab_from_the_palette(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 1);
+    cx.dispatch_action(crate::RenameTab);
+    cx.simulate_input("build server");
+    cx.simulate_keystrokes("enter");
+    let s = session(&ws, cx);
+    assert_eq!(s.focused_tab().custom_title.as_deref(), Some("build server"));
+}
+
+#[gpui::test]
+fn cmd_b_toggles_the_rail(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 1);
+    cx.simulate_keystrokes("cmd-b");
+    assert!(ws.read_with(cx, |ws, _| ws.rail));
+    cx.simulate_keystrokes("cmd-b");
+    assert!(!ws.read_with(cx, |ws, _| ws.rail));
+}
+
+#[gpui::test]
+fn option_number_jumps_to_tabs_while_the_terminal_has_focus(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 3);
+    let ids = tab_ids(&ws, cx);
+    cx.simulate_keystrokes("alt-3");
+    assert_eq!(session(&ws, cx).layout.focused, ids[2]);
+    cx.simulate_keystrokes("alt-1");
+    assert_eq!(session(&ws, cx).layout.focused, ids[0]);
+    cx.simulate_keystrokes("alt-9");
+    assert_eq!(
+        session(&ws, cx).layout.focused,
+        ids[0],
+        "no 9th tab: nothing happens"
+    );
+}
+
+#[gpui::test]
+fn font_size_shortcuts(cx: &mut TestAppContext) {
+    let (_h, _ws, cx) = open(cx, 1);
+    let size = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().terminal_font_size);
+    let start = size(cx);
+    cx.simulate_keystrokes("cmd-= cmd-=");
+    assert_eq!(size(cx), start + 2.0);
+    cx.simulate_keystrokes("cmd--");
+    assert_eq!(size(cx), start + 1.0);
+    cx.simulate_keystrokes("cmd-0");
+    assert_eq!(size(cx), Settings::default().terminal_font_size);
+}
+
+#[gpui::test]
+fn move_group_to_new_window_keeps_its_running_terminals(cx: &mut TestAppContext) {
+    let (_h, ws, vcx) = open(cx, 2);
+    let group = new_group(&ws, vcx);
+    vcx.simulate_keystrokes("escape");
+    let member = session(&ws, vcx).group_tabs(group).next().unwrap().id;
+    let terminal = ws.read_with(vcx, |ws, _| ws.terminal(member).cloned()).unwrap();
+    ws.update_in(vcx, |ws, window, cx| ws.activate_tab(member, window, cx));
+    vcx.dispatch_action(crate::MoveGroupToNewWindow);
+    vcx.run_until_parked();
+    assert!(
+        session(&ws, vcx).group(group).is_none(),
+        "the group left this window"
+    );
+    assert!(session(&ws, vcx).tab(member).is_none());
+
+    let others = vcx.update(|_, cx| crate::windows::workspaces(cx));
+    let moved = others
+        .into_iter()
+        .find(|w| w.entity_id() != ws.entity_id())
+        .expect("a new window opened");
+    let (moved_session, moved_terminal) =
+        moved.read_with(vcx, |w, _| (w.session.clone(), w.terminal(member).cloned()));
+    assert!(moved_session.group(group).is_some());
+    assert_eq!(
+        moved_terminal.unwrap().entity_id(),
+        terminal.entity_id(),
+        "same running terminal"
+    );
 }

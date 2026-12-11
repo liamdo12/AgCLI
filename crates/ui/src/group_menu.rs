@@ -177,13 +177,19 @@ pub(crate) fn render(
                 ws.toggle_group(group, window, cx);
             })),
         )
-        .child(item(
-            "group-move-window",
-            "Move group to new window".into(),
-            None,
-            theme::text::PRIMARY,
-            false,
-        ))
+        .child({
+            let enabled = workspace.session.can_extract_group(group);
+            item(
+                "group-move-window",
+                "Move group to new window".into(),
+                None,
+                theme::text::PRIMARY,
+                enabled,
+            )
+            .when(enabled, |d| {
+                d.on_click(cx.listener(move |ws, _, window, cx| ws.move_group_out(group, window, cx)))
+            })
+        })
         .child(
             item(
                 "group-ungroup",

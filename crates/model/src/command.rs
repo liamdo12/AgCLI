@@ -82,10 +82,19 @@ pub enum Command {
     FocusDirection(Direction),
     /// Resize the split panes.
     SetRatios(SplitRatios),
+    /// Give a tab its own name (`None` restores the program title).
+    RenameTab {
+        tab: TabId,
+        name: Option<String>,
+    },
+    /// Collapse or expand every group.
+    SetAllGroupsCollapsed(bool),
+    /// Move a group and its tabs to a new window.
+    ExtractGroup(GroupId),
 }
 
 /// Work the UI does after a command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     /// Start a shell for a new tab.
     SpawnTab { tab: TabId, cwd: PathBuf },
@@ -95,6 +104,8 @@ pub enum Effect {
     CloseWindow,
     /// A group was created (the UI opens its menu so it can be named).
     GroupCreated(GroupId),
+    /// Open a new window with this session; its tabs' terminals move there.
+    OpenWindow(Box<Session>),
     /// Something worth saving changed.
     Persist,
 }
@@ -104,6 +115,8 @@ pub enum ModelError {
     UnknownTab(TabId),
     UnknownGroup(GroupId),
     EmptyGroup,
+    /// The window would be left without tabs.
+    WouldEmptyWindow,
 }
 
 impl std::fmt::Display for ModelError {
@@ -112,6 +125,7 @@ impl std::fmt::Display for ModelError {
             Self::UnknownTab(id) => write!(f, "no tab {}", id.0),
             Self::UnknownGroup(id) => write!(f, "no group {}", id.0),
             Self::EmptyGroup => write!(f, "a group needs at least one tab"),
+            Self::WouldEmptyWindow => write!(f, "the window needs at least one tab"),
         }
     }
 }
@@ -178,6 +192,9 @@ impl Session {
             Command::HideFromScreen(tab) => self.hide_from_screen(tab)?,
             Command::FocusDirection(direction) => self.focus_direction(direction),
             Command::SetRatios(ratios) => self.set_ratios(ratios),
+            Command::RenameTab { tab, name } => self.rename_tab(tab, name)?,
+            Command::SetAllGroupsCollapsed(collapsed) => self.set_all_groups_collapsed(collapsed),
+            Command::ExtractGroup(group) => self.extract_group(group)?,
         };
         debug_assert_eq!(self.check(), Ok(()), "invariant broken by a command");
         Ok(effects)
@@ -211,6 +228,7 @@ impl Session {
                 group,
                 title: String::new(),
                 cwd: cwd.clone(),
+                custom_title: None,
                 status: TabStatus::Idle,
             },
         );

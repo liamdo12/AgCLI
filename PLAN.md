@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M4 implemented, waiting for your hand test and OK** (M0–M3 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
+Status: **M5 implemented, waiting for your hand test and OK** (M0–M4 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -188,7 +188,7 @@ Fonts: JetBrains Mono 2.304 and Inter 4.1 (both SIL OFL 1.1, licenses shipped in
 
 ## 6. Milestones
 
-Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, launch on macOS, tick the boxes here, commit (conventional message), send you a summary plus things to try by hand, then **wait for your OK**.
+Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile under `--all-targets` and hide release-only errors, found in M5), `cargo clippy --all-targets -- -D warnings`, `cargo test`, launch on macOS, tick the boxes here, commit (conventional message), send you a summary plus things to try by hand, then **wait for your OK**.
 
 ### M0 — Toolchain and spikes (throwaway)
 - [x] Install rustup with Rust 1.100.0 and both Apple targets (after **Q1**); `git init` the repo
@@ -252,7 +252,7 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [x] Per-panel cols/rows recomputed and the PTY resized (debounced); hidden tabs are not painted
 - [x] G1: headless UI tests (typing, IME text, drags, shortcuts) and `scripts/dev-bundle.sh` for repeatable click-level checks
 - [x] Click-level checks by computer use (2026-12-11): 1 → 2 → 3 → 4 panel layouts, ⊞ disabled at 4/4, slot badges, focused outline, ✕ hides a panel, click focuses a panel, hover "show beside" button
-- [ ] Hand test by you (see "Done when")
+- [x] Hand test by you (2026-12-11): gutters, vim/htop redraw, hidden `top` keeps running with scrollback, group-coloured outlines and badges, quit and restore all confirmed
 - Decisions made in M4 (tell me if you want them different):
   - "Show beside" inserts the new panel right after the focused one, and picks the first hidden tab after the focused tab in sidebar order (wrapping).
   - Ungrouped tabs use blue for the focused outline and the filled slot badge.
@@ -262,13 +262,21 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - **Done when:** you can never show a 5th tab; hiding a tab running `top` and showing it again shows the same scrollback and the process is still alive.
 
 ### M5 — Rail, palette, menus, multi-window
-- [ ] Collapsed rail (60 px) with a 150 ms animation (none when Reduce Motion is on), group tiles, status dots, tooltips; ⌘B
-- [ ] Command palette (⌘K): nucleo fuzzy search over tabs/groups/commands, ↑/↓/Enter/Esc, Tab to filter by group; ⌥1–9 jumps to tabs; ⌘G move to group
-- [ ] Native menu bar (App, Shell, Edit, View, Window, Help) wired to actions; keymap file; ⌘+/⌘−/⌘0 font size
-- [ ] Cmd-click opens URLs (`linkify`) and file paths
-- [ ] "Move group to new window" (multi-window session, see **Q4**)
-- [ ] Quit (⌘Q) asks only if a foreground process is running
-- Tests: palette ranking/filtering, keymap parsing, every menu item maps to a registered action.
+- [x] Collapsed rail (60 px) with a 150 ms animation (none when Reduce Motion is on), group tiles, status dots, tooltips; ⌘B and the title-bar toggle
+- [x] Command palette (⌘K, also the sidebar and rail search buttons): nucleo fuzzy search over tabs/groups/commands, ↑/↓/Enter/Esc, Tab to filter by group; ⌥1–9 jumps to tabs; ⌘G move to group; Rename tab and "Show a tab beside…" modes
+- [x] Native menu bar (App with Secure Keyboard Entry, Shell, Edit, View, Window, Help) wired to actions; `assets/keymap.json` with an optional user `keymap.json` override; ⌘+/⌘−/⌘0 font size
+- [x] Cmd-click opens URLs (`linkify`) and existing file paths (relative to the tab's folder, `~`, `file:line:col`); ⌘-hover underlines them
+- [x] "Move group to new window" (multi-window session, see **Q4**): running terminals move with their tabs; new windows cascade
+- [x] Quit (⌘Q) asks only if a foreground process is running
+- [x] Click-level checks by computer use (2026-12-11): menu bar names, rail (tiles, badge, dots, `>_`, `+`), palette from the rail and sidebar search, "Collapse all groups" from the palette, sidebar toggle both ways, "Move group to new window" (cascaded window, same running shell). Found and fixed: the rail tooltip stayed over the palette backdrop; a moved group's window opened exactly on top of the first one.
+- [ ] Hand test by you (see "Done when")
+- Decisions made in M5 (tell me if you want them different):
+  - Clicking a group tile in the rail opens the group's first tab; tiles show the tab count, coloured red/amber when a tab has an error or bell.
+  - "Settings" is left out of the palette until ⌘, works in M7 (G4).
+  - ⌥1–9 need Option to reach the app: with Option-as-Meta turned on (M7 setting), the terminal gets Option keys instead.
+  - Quit asks only for ⌘Q / the menu; closing a window with the red button does not ask (the spec only covers quit).
+  - Help ▸ "All Commands…" opens the palette.
+- Tests: palette ranking/filtering, keymap parsing, every menu item maps to a registered action. **Added:** every bundled binding resolves to a registered action, user keymap override and unbind, link detection (URLs, relative and `~` paths, `file:line:col`, non-ASCII lines), font size clamping, rename tab / collapse all / extract group reducers, and 8 headless UI tests (⌘K search and run, Tab group filter, ⌘G, rename from the palette, ⌘B, ⌥1–9 while the terminal has focus, ⌘= / ⌘− / ⌘0, moving a group to a new window keeps the same running terminal). 132 tests pass in total.
 - **Done when:** everything in "Keyboard shortcuts" works from both the keyboard and the menu bar.
 
 ### M6 — Status detection, shell integration, notifications
@@ -303,12 +311,13 @@ Every gap found so far has an owner milestone; each one is ticked here when it i
 | # | Gap | Found | Fix | Milestone |
 |---|---|---|---|---|
 | G1 ✅ fixed in M4 | Computer use only gets **click** access to this app (it counts as a terminal): it cannot type, drag, right-click or press shortcuts, so those checks needed you. | M3 | Headless UI tests with GPUI's test harness (simulated keystrokes, IME text and mouse drags) for group rename, drag and drop, show beside / hide, and every shortcut; each later milestone adds its own. Plus `scripts/dev-bundle.sh` to build and register a development `.app`, so click-level visual checks are repeatable. | M4, then every milestone |
-| G2 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
-| G3 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
-| G4 | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
+| G2 ✅ fixed in M5 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
+| G3 ✅ fixed in M5 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
+| G4 (toggle ✅ M5) | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. The toggle works since M5; ⚙ is left. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
 | G5 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
 | G6 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
 | G7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |
+| G8 | Palette search does not fold Vietnamese diacritics ("viet" does not find "Việt"; typing "việt" does). | M5 | Fold diacritics on both sides before matching (small mapping, no new dependency). | M7 |
 
 Housekeeping (not product gaps): the git-ignored `build-cache/` folder left by the M0 spikes can be deleted by hand; a local hook blocks shell commands that mention it.
 

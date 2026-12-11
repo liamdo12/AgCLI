@@ -2,8 +2,13 @@
 
 pub mod assets;
 mod box_drawing;
+mod fuzzy;
 mod group_menu;
 pub mod keymap;
+mod macos;
+pub mod menus;
+mod palette;
+mod rail;
 pub mod settings;
 mod sidebar;
 mod status_bar;
@@ -15,6 +20,7 @@ pub mod terminal_view;
 pub mod text_field;
 mod title_bar;
 mod tooltip;
+pub mod windows;
 pub mod workspace;
 mod workspace_groups;
 
@@ -32,6 +38,16 @@ gpui::actions!(
         ScrollPageUp,
         /// Scroll the scrollback down one page.
         ScrollPageDown,
+    ]
+);
+
+gpui::actions!(
+    app,
+    [
+        /// Quit the application (asks first if a tab is running a program).
+        Quit,
+        /// Turn Secure Keyboard Entry on or off.
+        ToggleSecureKeyboardEntry,
     ]
 );
 
@@ -60,6 +76,44 @@ gpui::actions!(
         FocusPanelUp,
         /// Focus the panel below.
         FocusPanelDown,
+        /// Open the command palette.
+        OpenPalette,
+        /// Switch between the sidebar and the collapsed rail.
+        ToggleSidebar,
+        /// Move the focused tab to a group (opens the palette).
+        MoveTabToGroup,
+        /// Rename the focused tab (opens the palette).
+        RenameTab,
+        /// Show a chosen tab beside the focused one (opens the palette).
+        ShowTabBeside,
+        /// Collapse every group.
+        CollapseAllGroups,
+        /// Move the focused tab's group to a new window.
+        MoveGroupToNewWindow,
+        /// Make the terminal font bigger.
+        IncreaseFontSize,
+        /// Make the terminal font smaller.
+        DecreaseFontSize,
+        /// Go back to the default terminal font size.
+        ResetFontSize,
+        /// Jump to tab 1 in the sidebar.
+        JumpToTab1,
+        /// Jump to tab 2 in the sidebar.
+        JumpToTab2,
+        /// Jump to tab 3 in the sidebar.
+        JumpToTab3,
+        /// Jump to tab 4 in the sidebar.
+        JumpToTab4,
+        /// Jump to tab 5 in the sidebar.
+        JumpToTab5,
+        /// Jump to tab 6 in the sidebar.
+        JumpToTab6,
+        /// Jump to tab 7 in the sidebar.
+        JumpToTab7,
+        /// Jump to tab 8 in the sidebar.
+        JumpToTab8,
+        /// Jump to tab 9 in the sidebar.
+        JumpToTab9,
     ]
 );
 
@@ -81,9 +135,25 @@ gpui::actions!(
     ]
 );
 
+gpui::actions!(
+    palette,
+    [
+        /// Highlight the previous result.
+        SelectPrevious,
+        /// Highlight the next result.
+        SelectNext,
+        /// Show only tabs of the next group.
+        CycleGroupFilter,
+        /// Close the palette.
+        Dismiss,
+    ]
+);
+
 /// Key context of a focused terminal, used by the keymap.
 pub const TERMINAL_KEY_CONTEXT: &str = "Terminal";
 /// Key context of the focused sidebar.
 pub const SIDEBAR_KEY_CONTEXT: &str = "Sidebar";
 /// Key context of a focused text field.
 pub const TEXT_FIELD_KEY_CONTEXT: &str = "TextField";
+/// Key context of the open command palette.
+pub const PALETTE_KEY_CONTEXT: &str = "Palette";

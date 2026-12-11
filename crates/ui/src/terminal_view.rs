@@ -16,6 +16,7 @@ use term::alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use term::alacritty_terminal::selection::{Selection, SelectionType};
 use term::alacritty_terminal::term::TermMode;
 use term::input::{self, KeyInput, MouseAction, MouseInput};
+use term::links::{self, LinkTarget};
 
 use crate::settings::{OptionAsMeta, Settings};
 use crate::terminal_element::TerminalElement;
@@ -69,6 +70,14 @@ pub enum TerminalViewEvent {
     Focused,
 }
 
+/// Cells of the link under the pointer: viewport row and `start..end` columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HoveredLink {
+    pub row: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
 pub struct TerminalView {
     session: Entity<TerminalSession>,
     focus: FocusHandle,
@@ -79,6 +88,8 @@ pub struct TerminalView {
     selecting: bool,
     requested_size: Option<TermSize>,
     resize_task: Option<Task<()>>,
+    /// Link under the pointer while ⌘ is held, underlined by the element.
+    pub(crate) hovered_link: Option<HoveredLink>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -116,6 +127,7 @@ impl TerminalView {
             selecting: false,
             requested_size: None,
             resize_task: None,
+            hovered_link: None,
             _subscriptions: subscriptions,
         }
     }
@@ -360,8 +372,45 @@ impl TerminalView {
         true
     }
 
+    /// The URL or existing file path under the pointer, with its cells.
+    fn link_under(&self, position: Point<Pixels>, cx: &App) -> Option<(HoveredLink, LinkTarget)> {
+        let session = self.session.read(cx);
+        let cwd = session.cwd().cloned();
+        let term = session.core().term().lock();
+        let (col, row, _, _) = self.hit_test(position, 0)?;
+        let (text, columns) = links::row_text(&term, row);
+        drop(term);
+        let index = columns.iter().rposition(|c| *c <= col)?;
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let link = links::link_at(&text, index, cwd.as_deref(), home.as_deref(), &|p| p.exists())?;
+        let start = *columns.get(link.start)?;
+        let end = columns
+            .get(link.end)
+            .copied()
+            .unwrap_or_else(|| columns.last().map_or(0, |c| c + 1));
+        Some((HoveredLink { row, start, end }, link.target))
+    }
+
+    fn set_hovered_link(&mut self, link: Option<HoveredLink>, cx: &mut Context<Self>) {
+        if self.hovered_link != link {
+            self.hovered_link = link;
+            cx.notify();
+        }
+    }
+
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        // ⌘-click opens a URL in the browser or a file with its default app.
+        if event.button == MouseButton::Left
+            && event.modifiers.platform
+            && let Some((_, target)) = self.link_under(event.position, cx)
+        {
+            match target {
+                LinkTarget::Url(url) => cx.open_url(&url),
+                LinkTarget::Path(path) => cx.open_with_system(&path),
+            }
+            return;
+        }
         let button = match event.button {
             MouseButton::Left => input::MouseButton::Left,
             MouseButton::Middle => input::MouseButton::Middle,
@@ -397,6 +446,13 @@ impl TerminalView {
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let hovered = event
+            .modifiers
+            .platform
+            .then(|| self.link_under(event.position, cx))
+            .flatten()
+            .map(|(l, _)| l);
+        self.set_hovered_link(hovered, cx);
         let button = event.pressed_button.and_then(|b| match b {
             MouseButton::Left => Some(input::MouseButton::Left),
             MouseButton::Middle => Some(input::MouseButton::Middle),
@@ -614,6 +670,11 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| {
+                if !e.modifiers.platform {
+                    this.set_hovered_link(None, cx);
+                }
+            }))
             .child(TerminalElement::new(cx.entity()))
             .when_some(exited, |this, code| {
                 let message = match code {

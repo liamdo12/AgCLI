@@ -4,6 +4,7 @@
 
 mod core;
 pub mod input;
+pub mod links;
 pub mod osc;
 pub mod palette;
 pub mod snapshot;

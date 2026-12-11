@@ -1,0 +1,80 @@
+[
+  {
+    "bindings": {
+      "cmd-q": "app::Quit",
+      "cmd-t": "workspace::NewTab",
+      "cmd-w": "workspace::CloseTab",
+      "cmd-k": "workspace::OpenPalette",
+      "cmd-b": "workspace::ToggleSidebar",
+      "cmd-d": "workspace::ShowBeside",
+      "cmd-shift-w": "workspace::HideFocusedPanel",
+      "cmd-g": "workspace::MoveTabToGroup",
+      "cmd-shift-[": "workspace::ToggleGroupCollapse",
+      "cmd-{": "workspace::ToggleGroupCollapse",
+      "cmd-alt-left": "workspace::FocusPanelLeft",
+      "cmd-alt-right": "workspace::FocusPanelRight",
+      "cmd-alt-up": "workspace::FocusPanelUp",
+      "cmd-alt-down": "workspace::FocusPanelDown",
+      "cmd-shift-e": "workspace::FocusSidebar",
+      "alt-1": "workspace::JumpToTab1",
+      "alt-2": "workspace::JumpToTab2",
+      "alt-3": "workspace::JumpToTab3",
+      "alt-4": "workspace::JumpToTab4",
+      "alt-5": "workspace::JumpToTab5",
+      "alt-6": "workspace::JumpToTab6",
+      "alt-7": "workspace::JumpToTab7",
+      "alt-8": "workspace::JumpToTab8",
+      "alt-9": "workspace::JumpToTab9",
+      "cmd-=": "workspace::IncreaseFontSize",
+      "cmd-+": "workspace::IncreaseFontSize",
+      "cmd--": "workspace::DecreaseFontSize",
+      "cmd-0": "workspace::ResetFontSize"
+    }
+  },
+  {
+    "context": "Terminal",
+    "bindings": {
+      "cmd-c": "terminal::Copy",
+      "cmd-v": "terminal::Paste",
+      "shift-pageup": "terminal::ScrollPageUp",
+      "shift-pagedown": "terminal::ScrollPageDown"
+    }
+  },
+  {
+    "context": "Sidebar",
+    "bindings": {
+      "up": "sidebar::SidebarPrevious",
+      "down": "sidebar::SidebarNext",
+      "enter": "sidebar::SidebarConfirm",
+      "escape": "sidebar::SidebarCancel",
+      "right": "sidebar::SidebarExpand",
+      "left": "sidebar::SidebarCollapse"
+    }
+  },
+  {
+    "context": "Palette",
+    "bindings": {
+      "up": "palette::SelectPrevious",
+      "down": "palette::SelectNext",
+      "tab": "palette::CycleGroupFilter",
+      "escape": "palette::Dismiss"
+    }
+  },
+  {
+    "context": "TextField",
+    "bindings": {
+      "backspace": "text_field::Backspace",
+      "delete": "text_field::Delete",
+      "left": "text_field::Left",
+      "right": "text_field::Right",
+      "home": "text_field::Home",
+      "end": "text_field::End",
+      "cmd-left": "text_field::Home",
+      "cmd-right": "text_field::End",
+      "cmd-a": "text_field::SelectAll",
+      "cmd-v": "text_field::PasteText",
+      "enter": "text_field::Confirm",
+      "escape": "text_field::Cancel"
+    }
+  }
+]
