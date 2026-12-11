@@ -65,6 +65,8 @@ pub enum TerminalViewEvent {
     /// The user pressed Enter in a tab whose shell has exited.
     RestartRequested,
     TitleChanged,
+    /// The panel received keyboard focus (e.g. it was clicked).
+    Focused,
 }
 
 pub struct TerminalView {
@@ -226,6 +228,9 @@ impl TerminalView {
     }
 
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if focused {
+            cx.emit(TerminalViewEvent::Focused);
+        }
         let session = self.session.read(cx);
         let mode = {
             let mut term = session.core().term().lock();

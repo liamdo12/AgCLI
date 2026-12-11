@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M2 in progress** (M0, M1 done). Plan approved 2026-12-11.
+Status: **M2 implemented, waiting for your hand test and OK** (M0, M1 done). Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -213,11 +213,19 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - **Done when:** `cargo run -p app` opens one panel with a login zsh. `vim`, `htop`, `less`, `git log`, `tmux` and the truecolor `printf` render correctly; Telex input composes inline; resizing the window reflows; trackpad scrolling works.
 
 ### M2 — Tabs + sidebar + persistence
-- [ ] `model`: Session/Tab/Layout, reducers, invariants, `persist.rs` (atomic write, `.bak`, corrupt fallback)
-- [ ] Sidebar (280 px): search button (palette placeholder), Ungrouped list, footer `+ New tab`; tab rows (32 px) with status icon, title, meta
-- [ ] New/close/switch tabs (⌘T/⌘W); first status icons from exit/bell only; keyboard navigation in the sidebar (↑/↓/Enter) with a focus ring
-- [ ] Save/restore session; each restored shell starts in its saved cwd
-- Tests: reducers (new, close→refocus, last-tab rule), serde round-trip, atomic write, corrupt-file fallback.
+- [x] `model`: Session/Tab/Layout, reducers, invariants, `persist.rs` (atomic write, `.bak`, corrupt fallback)
+- [x] Sidebar (280 px): search button (palette placeholder), Ungrouped list, footer `+ New tab`; tab rows (32 px) with status icon, title, meta
+- [x] New/close/switch tabs (⌘T/⌘W); first status icons from exit/bell only; keyboard navigation in the sidebar (↑/↓/Enter) with a focus ring
+- [x] Save/restore session; each restored shell starts in its saved cwd (a folder that no longer exists falls back to home)
+- [x] Status bar (28 px): group chip, title, cwd, "n of 4 tabs on screen", UTF-8, cols×rows (pulled forward from the layout spec)
+- [ ] Hand test by you (see "Done when")
+- Decisions made in M2 (tell me if you want them different):
+  - ⌘W on a window's last tab closes the window; when it is the app's last window the session is kept, so relaunch restores it.
+  - A new ungrouped tab opens in the focused tab's folder (grouped tabs use the group folder from M3).
+  - The sidebar gets keyboard focus with ⌘⇧E (View ▸ Focus Sidebar); Esc returns to the terminal. The spec has no shortcut for this.
+  - Every restored tab starts its shell at launch (hidden tabs keep running, as in the spec).
+  - `VTT_DATA_DIR` overrides the data folder, so tests and experiments never touch the real session.
+- Tests: reducers (new, close→refocus, last-tab rule), serde round-trip, atomic write, corrupt-file fallback. **Added:** invariant repair of damaged files, newer-version files, interrupted save, 5,000 random commands checked against every invariant, icon assets, tab titles. 62 tests pass in total.
 - **Done when:** you can create 5 tabs, switch, close; quit and relaunch restores order, titles and cwd.
 
 ### M3 — Groups

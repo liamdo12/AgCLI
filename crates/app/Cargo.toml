@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+model.workspace = true
 theme.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
