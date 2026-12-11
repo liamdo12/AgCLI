@@ -38,10 +38,11 @@ pub(crate) enum PaletteCommand {
     ToggleSidebar,
     RenameTab,
     CloseTab,
+    Settings,
 }
 
 impl PaletteCommand {
-    const ALL: [PaletteCommand; 9] = [
+    const ALL: [PaletteCommand; 10] = [
         Self::NewTab,
         Self::NewGroup,
         Self::MoveTabToGroup,
@@ -51,6 +52,7 @@ impl PaletteCommand {
         Self::ToggleSidebar,
         Self::RenameTab,
         Self::CloseTab,
+        Self::Settings,
     ];
 
     fn label(self) -> &'static str {
@@ -64,6 +66,7 @@ impl PaletteCommand {
             Self::ToggleSidebar => "Toggle sidebar",
             Self::RenameTab => "Rename tab",
             Self::CloseTab => "Close tab",
+            Self::Settings => "Settings",
         }
     }
 
@@ -75,6 +78,7 @@ impl PaletteCommand {
             Self::HideFocused => Some("⌘⇧W"),
             Self::ToggleSidebar => Some("⌘B"),
             Self::CloseTab => Some("⌘W"),
+            Self::Settings => Some("⌘,"),
             _ => None,
         }
     }
@@ -372,6 +376,7 @@ impl Workspace {
                     PaletteCommand::CollapseAll => Box::new(crate::CollapseAllGroups),
                     PaletteCommand::ToggleSidebar => Box::new(crate::ToggleSidebar),
                     PaletteCommand::CloseTab => Box::new(crate::CloseTab),
+                    PaletteCommand::Settings => Box::new(crate::OpenSettings),
                     PaletteCommand::MoveTabToGroup
                     | PaletteCommand::ShowBeside
                     | PaletteCommand::RenameTab => return,

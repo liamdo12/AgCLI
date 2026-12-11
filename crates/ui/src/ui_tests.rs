@@ -453,3 +453,60 @@ fn status_follows_commands_without_shell_integration(cx: &mut TestAppContext) {
         "shell exit code becomes the status"
     );
 }
+
+#[gpui::test]
+fn bad_settings_keep_the_last_good_ones_and_report_the_problem(cx: &mut TestAppContext) {
+    let (_h, _ws, cx) = open(cx, 1);
+    let good = Settings::parse(r#"{ "font_size": 15, "line_height": 23, "scrollback_lines": 500 }"#);
+    cx.update(|_, cx| crate::settings_watch::apply(good, cx));
+    let font = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().terminal_font_size);
+    assert_eq!(font(cx), 15.0);
+
+    cx.update(|_, cx| {
+        crate::settings_watch::apply(Settings::parse(r#"{ "font_size": 15, "colour": 1 }"#), cx)
+    });
+    assert_eq!(font(cx), 15.0, "the last good settings stay in effect");
+    let problem = cx.update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.clone());
+    assert!(
+        problem.is_some_and(|p| p.contains("colour")),
+        "the typo is reported"
+    );
+
+    cx.update(|_, cx| crate::settings_watch::apply(Settings::parse("{}"), cx));
+    assert!(
+        cx.update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.is_none()),
+        "fixing the file clears it"
+    );
+}
+
+#[gpui::test]
+fn a_held_letter_repeats_into_the_shell(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 1);
+    let tab = session(&ws, cx).layout.focused;
+    let terminal = ws.read_with(cx, |ws, _| ws.terminal(tab).cloned()).unwrap();
+    let held = gpui::KeyDownEvent {
+        keystroke: {
+            let mut k = gpui::Keystroke::parse("z").unwrap();
+            k.key_char = Some("z".into());
+            k
+        },
+        is_held: true,
+        prefer_character_input: false,
+    };
+    for _ in 0..3 {
+        cx.simulate_event(held.clone());
+    }
+    let echoed = |cx: &mut VisualTestContext| {
+        terminal.read_with(cx, |t, _| {
+            let term = t.core().term().lock();
+            (0..5)
+                .map(|row| term::links::row_text(&term, row).0)
+                .collect::<String>()
+        })
+    };
+    assert!(
+        wait_for(cx, |cx| echoed(cx).contains("zzz")),
+        "repeats reach the shell: {:?}",
+        echoed(cx)
+    );
+}

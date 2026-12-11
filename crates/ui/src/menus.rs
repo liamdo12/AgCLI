@@ -7,8 +7,8 @@ use crate::windows::{APP_NAME, SecureInput};
 use crate::{
     CloseTab, CollapseAllGroups, Copy, DecreaseFontSize, FocusPanelDown, FocusPanelLeft, FocusPanelRight,
     FocusPanelUp, FocusSidebar, HideFocusedPanel, IncreaseFontSize, MoveGroupToNewWindow, MoveTabToGroup,
-    NewGroup, NewTab, OpenPalette, Paste, Quit, RenameTab, ResetFontSize, ShowBeside, ShowTabBeside,
-    ToggleGroupCollapse, ToggleSecureKeyboardEntry, ToggleSidebar,
+    NewGroup, NewTab, OpenPalette, OpenSettings, Paste, Quit, RenameTab, ResetFontSize, ShowBeside,
+    ShowTabBeside, ToggleGroupCollapse, ToggleSecureKeyboardEntry, ToggleSidebar,
 };
 
 fn checked(name: &str, action: impl gpui::Action, on: bool) -> MenuItem {
@@ -27,6 +27,8 @@ pub fn app_menus(cx: &App) -> Vec<Menu> {
         Menu {
             name: APP_NAME.into(),
             items: vec![
+                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::separator(),
                 checked("Secure Keyboard Entry", ToggleSecureKeyboardEntry, secure),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),

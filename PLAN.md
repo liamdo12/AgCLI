@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M6 implemented, waiting for your hand test and OK** (M0–M5 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
+Status: **M7 implemented, waiting for your hand test and OK** (M0–M6 done). All gaps in §8 are closed. Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -285,7 +285,7 @@ Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile un
 - [x] Bell in a hidden tab → system notification (setting `bell_notifications`, default on) + Dock bounce once; clicking the notification opens the tab; Secure Keyboard Entry toggle (done in M5); pulsing dot (static when Reduce Motion is on)
 - [x] A cleared bell shows the status it was covering again (Done/Error/Running), not Idle
 - [x] Click-level check (2026-12-11): the dev app starts your own zsh (oh-my-zsh prompt) with integration injected; all four scripts installed in the data folder
-- [ ] Hand test by you (see "Done when")
+- [ ] Hand test by you: not reported; continued to M7 at your request (2026-12-11)
 - Plan changes made in M6 (reasons):
   - **D7, bash:** `ENV` + `--posix` does not work with macOS's bash 3.2 (it ignores `ENV`; verified in a PTY), so bash starts with `--rcfile` pointing at our script, which reads the user's login files itself.
   - **D6 / §5:** the `libproc` crate does not implement the cwd lookup on macOS, so `proc_pidinfo(PROC_PIDVNODEPATHINFO)` and `proc_name` are called through `libc`; `libproc` is no longer a dependency.
@@ -297,10 +297,21 @@ Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile un
 - **Done when:** `sleep 5` shows Running then Done; `false` shows Error `exit 1`; `printf '\a'` in a hidden tab shows Bell and notifies; `cd /tmp` updates cwd.
 
 ### M7 — Settings, bundling, acceptance
-- [ ] `settings.json` with hot reload (font, size, line height, theme, shell, Option-as-Meta, bell notifications, scrollback); ⌘, opens it (see **Q5**)
-- [ ] `scripts/bundle-macos.sh` (universal, Info.plist, icon, optional codesign/notarytool), README (pinned GPUI, Xcode note, build steps)
-- [ ] Walk through every acceptance check in the spec and record the results here
+- [x] `settings.json` with hot reload (font, size, line height, theme, shell, Option-as-Meta, bell notifications, shell integration, scrollback); created with every default on first launch; ⌘, / ⚙ / palette / App menu open it (see **Q5**); typos and bad values keep the last good settings and show in the status bar (click opens the file); scrollback changes apply to open tabs
+- [x] `scripts/bundle-macos.sh` (universal, Info.plist from `packaging/Info.plist.in`, icon from `packaging/icon-1024.png`, optional codesign/notarytool), README (pinned GPUI, Xcode note, build steps)
+- [x] G6: Option-as-Meta left / right / both, from the device-dependent modifier bits (CoreGraphics)
+- [x] G7: held letters repeat (handled before the macOS accent menu sees them); IME composition is unaffected
+- [x] G8: palette search ignores Vietnamese and Latin diacritics both ways
+- [x] Log file `~/Library/Logs/VerticalTabTerminal/vtt.log` with a panic hook (D8)
+- [x] Walk through every acceptance check in the spec and record the results here (§9)
+- [ ] Hand test by you (see "Done when")
+- Bundle run (2026-12-11): universal binary (x86_64 + arm64), Info.plist valid, ad-hoc signature valid, minimum macOS 13.0, icon included; signing and notarisation paths need your Developer ID to exercise
+- Decisions made in M7 (tell me if you want them different):
+  - Unknown keys in settings.json are errors (so typos show up) rather than being ignored.
+  - ⌘+/⌘− change the size for this run only; ⌘0 goes back to the size in settings.json; editing the file applies on save.
+  - Only the "dark" theme exists; other values are reported.
 - **Done when:** the bundled `.app` launched from Finder has the same PATH as Terminal.app, and every acceptance check passes.
+- Tests added in M7: settings defaults/partial files/typos/bad values/clamping, Option side selection, diacritic folding, and headless UI tests (bad settings keep the last good ones and report the problem; a held letter repeats into the shell). 152 tests pass in total.
 
 ---
 
@@ -323,11 +334,24 @@ Every gap found so far has an owner milestone; each one is ticked here when it i
 | G1 ✅ fixed in M4 | Computer use only gets **click** access to this app (it counts as a terminal): it cannot type, drag, right-click or press shortcuts, so those checks needed you. | M3 | Headless UI tests with GPUI's test harness (simulated keystrokes, IME text and mouse drags) for group rename, drag and drop, show beside / hide, and every shortcut; each later milestone adds its own. Plus `scripts/dev-bundle.sh` to build and register a development `.app`, so click-level visual checks are repeatable. | M4, then every milestone |
 | G2 ✅ fixed in M5 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
 | G3 ✅ fixed in M5 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
-| G4 (toggle ✅ M5) | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. The toggle works since M5; ⚙ is left. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
+| G4 ✅ fixed in M5/M7 | Title-bar sidebar toggle and ⚙ settings buttons are drawn (M4) but not wired. The toggle works since M5; ⚙ is left. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
 | G5 ✅ fixed in M6 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
-| G6 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
-| G7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |
-| G8 | Palette search does not fold Vietnamese diacritics ("viet" does not find "Việt"; typing "việt" does). | M5 | Fold diacritics on both sides before matching (small mapping, no new dependency). | M7 |
+| G6 ✅ fixed in M7 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
+| G7 ✅ fixed in M7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |
+| G8 ✅ fixed in M7 | Palette search does not fold Vietnamese diacritics ("viet" does not find "Việt"; typing "việt" does). | M5 | Fold diacritics on both sides before matching (small mapping, no new dependency). | M7 |
 
 Housekeeping (not product gaps): the git-ignored `build-cache/` folder left by the M0 spikes can be deleted by hand; a local hook blocks shell commands that mention it.
+
+## 9. Acceptance checks (2026-12-11)
+
+| Check | Result | Evidence |
+|---|---|---|
+| `cargo test` passes; `model` covers add-beside, replace-focused, hide, close, the 4-tab cap and group operations | ✅ | 152 tests; `model` has unit tests for each rule plus three 5,000-step random runs checking every invariant |
+| Launching the bundled `.app` from Finder gives the same PATH as Terminal.app | ⏳ your check | Shells start as login shells; spike S4 showed a login shell started from launchd's bare PATH rebuilds the same 24 entries. Compare `echo $PATH` in the bundled app (opened from Finder) and in Terminal.app |
+| The app opens with a single tab filling the tab area; a 5th tab can never be shown | ✅ | Seen on screen (computer use, M4); model cap tests and the ⌘D UI test |
+| Hiding a panel never kills its process; re-showing it shows the same scrollback | ✅ | UI test (same terminal entity after hide, no view while hidden); your M4 hand test with `top` |
+| vim, htop, tmux, less and `git log` render correctly, including mouse and truecolor | ✅ | Your M1 hand test |
+| Vietnamese Telex input composes correctly in a panel | ✅ | Your M1 hand test |
+| A collapsed group with a failing or belling tab still shows that signal in its header | ✅ | Model signal-rollup test; your M3 hand test |
+| Quit and relaunch restores groups, colours, order, cwd and layout | ✅ | Persistence tests (round trip, backup, corrupt file); your M2–M5 hand tests, including two windows |
 

@@ -579,6 +579,7 @@ fn group_offer(target: TabId, dropped: TabId, cx: &mut Context<Workspace>) -> im
         .child(
             div()
                 .id("offer-dismiss")
+                .tooltip(|window, cx| crate::tooltip::Tooltip::text("Dismiss", window, cx))
                 .size(px(20.))
                 .flex()
                 .items_center()

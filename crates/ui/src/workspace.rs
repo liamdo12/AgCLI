@@ -365,6 +365,17 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Every running terminal in this window.
+    pub(crate) fn all_terminals(&self) -> Vec<Entity<TerminalSession>> {
+        self.terminals
+            .values()
+            .filter_map(|t| match t {
+                TabTerminal::Running { session, .. } => Some(session.clone()),
+                TabTerminal::Failed(_) => None,
+            })
+            .collect()
+    }
+
     /// Tabs whose terminal is running a program other than the shell.
     pub fn running_tab_count(&self, cx: &gpui::App) -> usize {
         self.terminals

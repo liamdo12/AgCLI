@@ -10,7 +10,7 @@ use model::MAX_SHOWN;
 use crate::assets::icon;
 use crate::sidebar::icon_el;
 use crate::tooltip::Tooltip;
-use crate::{ShowBeside, ToggleSidebar};
+use crate::{OpenSettings, ShowBeside, ToggleSidebar};
 
 pub struct TitleBarState {
     pub title: SharedString,
@@ -117,9 +117,9 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                 .child(format!("{}/{MAX_SHOWN}", state.shown)),
         )
         .child(
-            // Opens settings.json in M7.
-            button("settings", false)
+            button("settings", true)
                 .tooltip(|window: &mut Window, cx: &mut App| Tooltip::text("Settings (⌘,)", window, cx))
-                .child(icon_el(icon::GEAR, theme::text::FAINT, 15.)),
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
+                .child(icon_el(icon::GEAR, theme::text::SECONDARY, 15.)),
         )
 }

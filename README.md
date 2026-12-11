@@ -31,22 +31,62 @@ cargo test                  # unit and PTY integration tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-Set `RUST_LOG=debug` for more logging.
+Set `RUST_LOG=debug` for more logging. Logs also go to
+`~/Library/Logs/VerticalTabTerminal/vtt.log`, including panics.
 
 To try a development `.app` (ad-hoc signed and registered with LaunchServices) on a
 throwaway session, run `scripts/dev-bundle.sh --open`; remove it with
 `scripts/dev-bundle.sh --clean`. Setting `VTT_DATA_DIR` points any run at another data
 folder, so the real session is never touched.
 
+## Bundle a universal app
+
+```sh
+scripts/bundle-macos.sh
+```
+
+This builds Apple Silicon and Intel binaries, joins them with `lipo`, and writes
+`dist/Vertical Tab Terminal.app` (Info.plist from `packaging/Info.plist.in`: bundle id
+`dev.verticaltabterminal.app`, macOS 13.0 or later, Retina; icon from
+`packaging/icon-1024.png`, drawn by `scripts/make-icon.py`). It is signed ad-hoc unless
+these are set:
+
+- `VTT_SIGN_IDENTITY="Developer ID Application: …"` signs with the Hardened Runtime.
+- `VTT_NOTARY_PROFILE=<profile>` also notarises and staples, using a keychain profile
+  made with `xcrun notarytool store-credentials`.
+
+macOS shows bell notifications only for apps run from a bundle.
+
+## Files and settings
+
+Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
+
+- `settings.json`: created with every default on first launch; ⌘, opens it, and saving
+  applies it immediately. Keys: `font_family`, `font_size`, `line_height`, `theme`
+  (`"dark"`), `shell` (`null` uses `$SHELL`), `option_as_meta` (`"none"`, `"left"`,
+  `"right"`, `"both"`), `bell_notifications`, `shell_integration`, `scrollback_lines`.
+  A mistake keeps the previous settings and shows the problem in the status bar.
+- `keymap.json` (optional): same format as `assets/keymap.json`; entries replace the
+  default for that keystroke and context, and `null` removes one.
+- `session.json`: windows, groups, tabs, layout. Written atomically; the previous version
+  is kept as `session.json.bak`.
+- `shell-integration/`: scripts for zsh, bash and fish that report prompts, exit codes
+  and the current folder. They are injected when a tab starts (zsh through `ZDOTDIR`,
+  bash through `--rcfile`, fish through `XDG_DATA_DIRS`); your own dotfiles are read as
+  usual and never edited. Set `"shell_integration": false` to turn this off.
+
 ## Layout
 
 ```
-crates/app     binary: window, menus, key bindings
+crates/app     binary: startup, fonts, logging
 crates/model   pure session model and reducers (no GPUI)
-crates/term    PTY, alacritty_terminal grid, OSC 7/133 scanning, input encoding
-crates/ui      GPUI views: workspace, title bar, terminal view and grid element
+crates/term    PTY, alacritty_terminal grid, OSC 7/133 scanning, input encoding,
+               status detection, shell integration, links
+crates/ui      GPUI views: workspace, sidebar, rail, panels, palette, menus, settings
 crates/theme   design tokens
-assets/fonts   JetBrains Mono and Inter (SIL Open Font License 1.1)
+assets/        fonts (SIL Open Font License 1.1), icons, keymap, shell integration
+packaging/     Info.plist template and app icon
+scripts/       dev-bundle.sh, bundle-macos.sh, make-icon.py
 ```
 
 ## License

@@ -3,6 +3,31 @@
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
+/// Lowercases and removes diacritics (Vietnamese and common Latin), so "viet"
+/// finds "Việt" and "e" finds "é".
+pub fn fold(text: &str) -> String {
+    const GROUPS: &[(&str, char)] = &[
+        ("àáảãạăằắẳẵặâầấẩẫậäåā", 'a'),
+        ("èéẻẽẹêềếểễệëē", 'e'),
+        ("ìíỉĩịïî", 'i'),
+        ("òóỏõọôồốổỗộơờớởỡợöøō", 'o'),
+        ("ùúủũụưừứửữựüûū", 'u'),
+        ("ỳýỷỹỵÿ", 'y'),
+        ("đ", 'd'),
+        ("ç", 'c'),
+        ("ñ", 'n'),
+    ];
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| {
+            GROUPS
+                .iter()
+                .find(|(set, _)| set.contains(c))
+                .map_or(c, |(_, base)| *base)
+        })
+        .collect()
+}
+
 /// Indices of `items` that match `query`, best first. Ties keep the original order;
 /// an empty query returns every item in order.
 pub fn rank(query: &str, items: &[String]) -> Vec<usize> {
@@ -11,14 +36,16 @@ pub fn rank(query: &str, items: &[String]) -> Vec<usize> {
         return (0..items.len()).collect();
     }
     let mut matcher = Matcher::new(Config::DEFAULT);
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let query = fold(query);
+    let pattern = Pattern::parse(&query, CaseMatching::Ignore, Normalization::Smart);
     let mut buf = Vec::new();
     let mut scored: Vec<(usize, u32)> = items
         .iter()
         .enumerate()
         .filter_map(|(i, item)| {
+            let item = fold(item);
             pattern
-                .score(Utf32Str::new(item, &mut buf), &mut matcher)
+                .score(Utf32Str::new(&item, &mut buf), &mut matcher)
                 .map(|s| (i, s))
         })
         .collect();
@@ -49,10 +76,12 @@ mod tests {
     }
 
     #[test]
-    fn accented_queries_match_accented_titles() {
-        // Vietnamese diacritics are not folded: type them to match them.
-        let list = items(&["Việt Nam", "Viet"]);
+    fn accents_are_ignored_both_ways() {
+        let list = items(&["Việt Nam", "Đà Nẵng logs", "café"]);
+        assert_eq!(rank("viet", &list), vec![0]);
         assert_eq!(rank("việt", &list), vec![0]);
-        assert_eq!(rank("nam", &list), vec![0]);
+        assert_eq!(rank("da nang", &list), vec![1]);
+        assert_eq!(rank("cafe", &list), vec![2]);
+        assert_eq!(fold("ĐỒNG"), "dong");
     }
 }

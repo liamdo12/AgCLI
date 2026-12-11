@@ -1,6 +1,29 @@
 //! Small macOS bindings GPUI does not provide.
 
 #[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
+}
+
+/// Which Option keys are down right now: (left, right). macOS keeps the
+/// device-dependent bits (NX_DEVICELALTKEYMASK / NX_DEVICERALTKEYMASK) that GPUI's
+/// single `alt` flag drops.
+pub fn option_keys() -> Option<(bool, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        const HID_SYSTEM_STATE: i32 = 1;
+        const LEFT_OPTION: u64 = 0x20;
+        const RIGHT_OPTION: u64 = 0x40;
+        // SAFETY: reads the current modifier flags; no arguments besides the state id.
+        let flags = unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) };
+        Some((flags & LEFT_OPTION != 0, flags & RIGHT_OPTION != 0))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+#[cfg(target_os = "macos")]
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn EnableSecureEventInput() -> i32;

@@ -11,6 +11,7 @@ pub mod notify;
 mod palette;
 mod rail;
 pub mod settings;
+pub mod settings_watch;
 mod sidebar;
 mod status_bar;
 pub mod store;
@@ -49,6 +50,8 @@ gpui::actions!(
         Quit,
         /// Turn Secure Keyboard Entry on or off.
         ToggleSecureKeyboardEntry,
+        /// Open settings.json in the default editor.
+        OpenSettings,
     ]
 );
 

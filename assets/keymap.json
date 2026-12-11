@@ -2,6 +2,7 @@
   {
     "bindings": {
       "cmd-q": "app::Quit",
+      "cmd-,": "app::OpenSettings",
       "cmd-t": "workspace::NewTab",
       "cmd-w": "workspace::CloseTab",
       "cmd-k": "workspace::OpenPalette",

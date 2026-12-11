@@ -236,6 +236,15 @@ impl TerminalCore {
             .on_resize(size.window_size());
     }
 
+    /// Changes how many lines of scrollback the grid keeps.
+    pub fn set_scrollback(&self, lines: usize) {
+        let config = Config {
+            scrolling_history: lines,
+            ..Config::default()
+        };
+        self.term.lock().set_options(config);
+    }
+
     pub fn size(&self) -> TermSize {
         *self.size.lock().unwrap_or_else(|e| e.into_inner())
     }

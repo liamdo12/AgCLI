@@ -18,7 +18,7 @@ use term::alacritty_terminal::term::TermMode;
 use term::input::{self, KeyInput, MouseAction, MouseInput};
 use term::links::{self, LinkTarget};
 
-use crate::settings::{OptionAsMeta, Settings};
+use crate::settings::Settings;
 use crate::terminal_element::TerminalElement;
 use crate::terminal_session::{SessionEvent, TerminalSession};
 use crate::{Copy, Paste, ScrollPageDown, ScrollPageUp, TERMINAL_KEY_CONTEXT};
@@ -268,10 +268,29 @@ impl TerminalView {
             return;
         }
         let settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
-        // Left/right-specific Option keys need the AppKit modifier monitor; until then
-        // either setting treats both Option keys as Meta.
-        let option_as_meta = settings.option_as_meta != OptionAsMeta::None;
         let modifiers = keystroke.modifiers;
+        // GPUI reports one `alt` flag; ask macOS which Option key is actually down.
+        let (left, right) = if modifiers.alt {
+            crate::macos::option_keys().unwrap_or((true, true))
+        } else {
+            (false, false)
+        };
+        let option_as_meta = settings.option_as_meta.applies(left, right);
+        // A held letter repeats like in other terminals, instead of opening the
+        // macOS accent menu (the input system never sees the repeats).
+        if event.is_held
+            && !modifiers.platform
+            && !modifiers.control
+            && !option_as_meta
+            && let Some(text) = keystroke
+                .key_char
+                .as_ref()
+                .filter(|t| !t.chars().any(char::is_control))
+        {
+            self.write_input(text.as_bytes().to_vec(), cx);
+            cx.stop_propagation();
+            return;
+        }
         let key = KeyInput {
             key: &keystroke.key,
             ctrl: modifiers.control,

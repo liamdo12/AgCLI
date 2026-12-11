@@ -8,7 +8,8 @@
 # The bundle is ad-hoc signed and registered with LaunchServices so tools that look
 # apps up by bundle id can find it. With --open it runs on a temporary
 # VTT_DATA_DIR, so the real session in Application Support is never touched.
-# Release bundles (universal, signed, notarised) come from scripts/bundle-macos.sh.
+# Release bundles (universal, signed, notarised) come from scripts/bundle-macos.sh;
+# both use packaging/Info.plist.in.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,20 +38,8 @@ cargo install --quiet --locked --force --path "$ROOT/crates/app" --root "$OUT/in
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$OUT/install/bin/$BIN_NAME" "$APP/Contents/MacOS/"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>vertical-tab-terminal</string>
-  <key>CFBundleIdentifier</key><string>dev.verticaltabterminal.app</string>
-  <key>CFBundleName</key><string>Vertical Tab Terminal</string>
-  <key>CFBundleDisplayName</key><string>Vertical Tab Terminal</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0-dev</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)-dev"
+sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/Info.plist.in" > "$APP/Contents/Info.plist"
 codesign --sign - --force "$APP" >/dev/null
 "$LSREGISTER" -f "$APP"
 echo "created $APP"

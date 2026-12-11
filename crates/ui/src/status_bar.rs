@@ -74,6 +74,23 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
                 .font_family(theme::font::TERMINAL)
                 .child(display_path(&cwd)),
         )
+        .when_some(
+            cx.try_global::<crate::settings::SettingsProblem>()
+                .and_then(|p| p.0.clone()),
+            |bar, problem| {
+                bar.child(
+                    div()
+                        .id("settings-problem")
+                        .min_w_0()
+                        .max_w(px(360.))
+                        .truncate()
+                        .cursor_pointer()
+                        .text_color(rgb(theme::status::ERROR_TEXT))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx))
+                        .child(format!("settings.json: {problem}")),
+                )
+            },
+        )
         .child(faint(format!("{shown} of {MAX_SHOWN} tabs on screen")))
         .child(faint("UTF-8".to_owned()))
         .when_some(grid, |bar, grid| bar.child(faint(grid)))
