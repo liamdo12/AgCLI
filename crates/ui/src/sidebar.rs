@@ -472,9 +472,26 @@ fn tab_row(
                 .on_drop(cx.listener(move |ws, d: &DraggedTab, window, cx| {
                     ws.drop_tab(d, TabDrop::Before(id), window, cx)
                 }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |ws, e: &gpui::MouseDownEvent, _, cx| {
+                        ws.open_tab_menu(id, e.position, cx)
+                    }),
+                )
                 .child(status_icon(tab.status))
-                .child(
-                    div()
+                .child(match workspace.renaming.as_ref().filter(|r| r.tab == id) {
+                    // Editing the name in place: Enter saves, Esc cancels.
+                    Some(rename) => div()
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(4.))
+                        .rounded(px(4.))
+                        .bg(rgb(theme::bg::INPUT))
+                        .border_1()
+                        .border_color(rgb(theme::GroupColorToken::Blue.hex()))
+                        .on_mouse_down_out(cx.listener(|ws, _, _, cx| ws.cancel_rename(cx)))
+                        .child(rename.field.clone()),
+                    None => div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -484,7 +501,7 @@ fn tab_row(
                             theme::text::SECONDARY
                         }))
                         .child(title),
-                )
+                })
                 .when_some(meta, |row, (text, colour)| {
                     row.child(
                         div()
@@ -540,7 +557,30 @@ fn tab_row(
                             }))
                             .child(icon_el(icon::SPLIT, theme::text::MUTED, 13.)),
                     )
-                }),
+                })
+                .child(
+                    // Close this tab (and its process), like ⌘W. Always shown on the
+                    // focused row, on hover for the others.
+                    div()
+                        .id(("close-tab", id.0))
+                        .debug_selector(move || format!("close-tab-{}", id.0))
+                        .flex_none()
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::radius::BUTTON))
+                        .when(!focused, |d| {
+                            d.opacity(0.).group_hover(row_group.clone(), |s| s.opacity(1.))
+                        })
+                        .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                        .tooltip(|window, cx| crate::tooltip::Tooltip::text("Close tab", window, cx))
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            cx.stop_propagation();
+                            ws.close_tab_by_id(id, window, cx);
+                        }))
+                        .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
+                ),
         )
         .when_some(hint_line, |d, top| d.child(drop_line(top)))
 }

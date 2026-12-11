@@ -1,10 +1,7 @@
-//! The 40px title bar drawn beside the native traffic lights: sidebar toggle,
-//! focused tab title, the "show beside" button with the n/4 count, and settings.
+//! The 40px title bar drawn beside the native traffic lights: sidebar toggle, the app
+//! name, the "show beside" button with the n/4 count, and settings.
 
-use gpui::{
-    App, IntoElement, ParentElement, SharedString, Styled, Window, WindowControlArea, div, prelude::*, px,
-    rgb,
-};
+use gpui::{App, IntoElement, ParentElement, Styled, Window, WindowControlArea, div, prelude::*, px, rgb};
 use model::MAX_SHOWN;
 
 use crate::assets::icon;
@@ -13,8 +10,6 @@ use crate::tooltip::Tooltip;
 use crate::{OpenSettings, ShowBeside, ToggleSidebar};
 
 pub struct TitleBarState {
-    pub title: SharedString,
-    pub running: bool,
     pub shown: usize,
     pub can_show_beside: bool,
 }
@@ -44,15 +39,6 @@ fn button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
 }
 
 pub fn title_bar(state: TitleBarState) -> impl IntoElement {
-    let dot = div()
-        .size(px(8.))
-        .rounded_full()
-        .flex_none()
-        .bg(rgb(if state.running {
-            theme::status::RUNNING
-        } else {
-            theme::status::IDLE
-        }));
     let enabled = state.can_show_beside;
     div()
         .id("title-bar")
@@ -86,16 +72,10 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(8.))
-                .child(dot)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(theme::size::UI_FONT))
-                        .text_color(rgb(theme::text::PRIMARY))
-                        .child(state.title),
-                ),
+                .text_size(px(theme::size::UI_FONT))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::text::PRIMARY))
+                .child(crate::windows::APP_NAME),
         )
         .child(
             button("show-beside", enabled)

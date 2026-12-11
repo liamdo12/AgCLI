@@ -515,3 +515,71 @@ fn a_held_letter_repeats_into_the_shell(cx: &mut TestAppContext) {
         echoed(cx)
     );
 }
+
+#[gpui::test]
+fn close_button_closes_any_tab(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 3);
+    let ids = tab_ids(&ws, cx);
+    let focused = session(&ws, cx).layout.focused;
+    let other = *ids.iter().find(|t| **t != focused).unwrap();
+    let button = center_of(cx, format!("close-tab-{}", other.0));
+    cx.simulate_click(button, Modifiers::none());
+    cx.run_until_parked();
+    let s = session(&ws, cx);
+    assert!(s.tab(other).is_none(), "the clicked tab is closed");
+    assert_eq!(s.layout.focused, focused, "the focused tab stays focused");
+    assert!(
+        ws.read_with(cx, |ws, _| ws.terminal(other).is_none()),
+        "its process is stopped"
+    );
+}
+
+fn right_click(cx: &mut VisualTestContext, selector: String) {
+    let at = center_of(cx, selector);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn right_click_rename_edits_the_tab_name_in_place(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let tab = tab_ids(&ws, cx)[1];
+    right_click(cx, format!("tab-{}", tab.0));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_menu.map(|(t, _)| t)), Some(tab));
+
+    let rename = center_of(cx, "tab-menu-rename".to_owned());
+    cx.simulate_click(rename, Modifiers::none());
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.renaming.as_ref().map(|r| r.tab)) == Some(tab));
+    cx.simulate_input("logs");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        session(&ws, cx).tab(tab).unwrap().custom_title.as_deref(),
+        Some("logs")
+    );
+    assert!(ws.read_with(cx, |ws, _| ws.renaming.is_none()));
+
+    // Esc leaves the name as it was.
+    right_click(cx, format!("tab-{}", tab.0));
+    let rename = center_of(cx, "tab-menu-rename".to_owned());
+    cx.simulate_click(rename, Modifiers::none());
+    cx.simulate_input("discarded");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        session(&ws, cx).tab(tab).unwrap().custom_title.as_deref(),
+        Some("logs")
+    );
+}
+
+#[gpui::test]
+fn right_click_close_tab(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let tab = tab_ids(&ws, cx)[1];
+    right_click(cx, format!("tab-{}", tab.0));
+    let close = center_of(cx, "tab-menu-close".to_owned());
+    cx.simulate_click(close, Modifiers::none());
+    cx.run_until_parked();
+    assert!(session(&ws, cx).tab(tab).is_none());
+    assert!(ws.read_with(cx, |ws, _| ws.tab_menu.is_none()));
+}

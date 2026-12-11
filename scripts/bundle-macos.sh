@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a universal (Apple Silicon + Intel) Vertical Tab Terminal.app in dist/.
+# Builds a universal (Apple Silicon + Intel) AgCLI.app in dist/.
 #
 #   scripts/bundle-macos.sh
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist"
-APP="$OUT/Vertical Tab Terminal.app"
+APP="$OUT/AgCLI.app"
 BIN="vertical-tab-terminal"
 TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
@@ -60,7 +60,7 @@ fi
 
 if [[ -n "${VTT_NOTARY_PROFILE:-}" ]]; then
   echo "==> Notarising"
-  ZIP="$OUT/Vertical-Tab-Terminal-$VERSION.zip"
+  ZIP="$OUT/AgCLI-$VERSION.zip"
   ditto -c -k --keepParent "$APP" "$ZIP"
   xcrun notarytool submit "$ZIP" --keychain-profile "$VTT_NOTARY_PROFILE" --wait
   xcrun stapler staple "$APP"

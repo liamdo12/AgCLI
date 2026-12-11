@@ -4,8 +4,8 @@
 <dict>
   <key>CFBundleExecutable</key><string>vertical-tab-terminal</string>
   <key>CFBundleIdentifier</key><string>dev.verticaltabterminal.app</string>
-  <key>CFBundleName</key><string>Vertical Tab Terminal</string>
-  <key>CFBundleDisplayName</key><string>Vertical Tab Terminal</string>
+  <key>CFBundleName</key><string>AgCLI</string>
+  <key>CFBundleDisplayName</key><string>AgCLI</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>

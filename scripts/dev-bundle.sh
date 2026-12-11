@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Makes a development .app of Vertical Tab Terminal for hand and computer-use checks.
+# Makes a development .app of AgCLI for hand and computer-use checks.
 #
-#   scripts/dev-bundle.sh            # create dist/dev/Vertical Tab Terminal.app and register it
+#   scripts/dev-bundle.sh            # create dist/dev/AgCLI.app and register it
 #   scripts/dev-bundle.sh --open     # ...and launch it with a throwaway data folder
 #   scripts/dev-bundle.sh --clean    # quit it, unregister it and delete it
 #
@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist/dev"
-APP="$OUT/Vertical Tab Terminal.app"
+APP="$OUT/AgCLI.app"
 BIN_NAME="vertical-tab-terminal"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 

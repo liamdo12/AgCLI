@@ -74,6 +74,10 @@ pub struct Workspace {
     rail_toggles: usize,
     /// Re-render when settings (or a settings problem) change.
     _settings_observers: Vec<Subscription>,
+    /// The right-click menu of a tab, and where it was opened.
+    pub(crate) tab_menu: Option<(TabId, gpui::Point<gpui::Pixels>)>,
+    /// A tab whose name is being edited in place in the sidebar.
+    pub(crate) renaming: Option<crate::tab_menu::InlineRename>,
 }
 
 impl Workspace {
@@ -106,6 +110,8 @@ impl Workspace {
             palette: None,
             rail: false,
             rail_toggles: 0,
+            tab_menu: None,
+            renaming: None,
             _settings_observers: vec![
                 cx.observe_global::<Settings>(|_, cx| cx.notify()),
                 cx.observe_global::<crate::settings::SettingsProblem>(|_, cx| cx.notify()),
@@ -498,19 +504,6 @@ pub fn display_path(path: &Path) -> String {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.session.focused_tab();
-        let group = focused
-            .group
-            .and_then(|g| self.session.group(g))
-            .map(|g| g.name.clone());
-        let title = match &group {
-            Some(group) => format!("{} — {group}", display_title(focused)),
-            None => display_title(focused),
-        };
-        let running = focused.status == TabStatus::Running
-            || self
-                .terminal(focused.id)
-                .is_some_and(|s| s.read(cx).status() == term::status::Status::Running);
         div()
             .size_full()
             .relative()
@@ -591,8 +584,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &JumpToTab8, window, cx| ws.jump_to(8, window, cx)))
             .on_action(cx.listener(|ws, _: &JumpToTab9, window, cx| ws.jump_to(9, window, cx)))
             .child(title_bar(TitleBarState {
-                title: title.into(),
-                running,
                 shown: self.session.layout.shown.len(),
                 can_show_beside: self.session.can_show_beside(),
             }))
@@ -612,6 +603,7 @@ impl Render for Workspace {
                             .child(status_bar::render(self, cx)),
                     ),
             )
+            .children(crate::tab_menu::render(self, cx))
             .children(crate::palette::render(self, cx))
     }
 }

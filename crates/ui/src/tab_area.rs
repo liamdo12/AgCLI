@@ -224,6 +224,10 @@ fn panel(
         .border_color(rgb(theme::border::DIVIDER))
         .text_size(px(theme::size::UI_FONT))
         .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(tab, window, cx)))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |ws, e: &gpui::MouseDownEvent, _, cx| ws.open_tab_menu(tab, e.position, cx)),
+        )
         .child(status_dot(t.status))
         .child(
             div()

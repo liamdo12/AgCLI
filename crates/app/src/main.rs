@@ -1,4 +1,4 @@
-//! Vertical Tab Terminal: application entry point (fonts, keymap, menus, windows).
+//! AgCLI: application entry point (fonts, keymap, menus, windows).
 
 use std::borrow::Cow;
 use std::collections::HashMap;

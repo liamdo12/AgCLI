@@ -14,7 +14,7 @@ use crate::store::SessionStore;
 use crate::terminal_session::TerminalSession;
 use crate::workspace::Workspace;
 
-pub const APP_NAME: &str = "Vertical Tab Terminal";
+pub const APP_NAME: &str = "AgCLI";
 pub const BUNDLE_ID: &str = "dev.verticaltabterminal.app";
 
 pub fn window_options(cx: &App) -> WindowOptions {

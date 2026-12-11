@@ -1,6 +1,6 @@
-# Vertical Tab Terminal
+# AgCLI
 
-A native macOS terminal written in Rust with tabs only in a vertical sidebar, Chrome-style
+AgCLI (built from the "Vertical Tab Terminal" plan) is a native macOS terminal written in Rust with tabs only in a vertical sidebar, Chrome-style
 tab groups, and up to four tabs tiled on screen. See [PLAN.md](PLAN.md) for the design,
 milestones and progress.
 
@@ -46,7 +46,7 @@ scripts/bundle-macos.sh
 ```
 
 This builds Apple Silicon and Intel binaries, joins them with `lipo`, and writes
-`dist/Vertical Tab Terminal.app` (Info.plist from `packaging/Info.plist.in`: bundle id
+`dist/AgCLI.app` (Info.plist from `packaging/Info.plist.in`: bundle id
 `dev.verticaltabterminal.app`, macOS 13.0 or later, Retina; icon from
 `packaging/icon-1024.png`, drawn by `scripts/make-icon.py`). It is signed ad-hoc unless
 these are set:

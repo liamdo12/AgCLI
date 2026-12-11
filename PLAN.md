@@ -356,3 +356,10 @@ Housekeeping (not product gaps): the git-ignored `build-cache/` folder left by t
 | A collapsed group with a failing or belling tab still shows that signal in its header | ✅ | Model signal-rollup test; your M3 hand test |
 | Quit and relaunch restores groups, colours, order, cwd and layout | ✅ | Persistence tests (round trip, backup, corrupt file); your M2–M5 hand tests, including two windows |
 
+## 10. Changes after M7 (2026-12-11, at your request)
+
+- [x] Close button on every tab: ✕ on each sidebar row (always on the focused tab, on hover for the others); closes that tab and its process like ⌘W.
+- [x] The title bar shows the app name **AgCLI**; the macOS menu bar, Quit dialog, bundle name (`AgCLI.app`) and Info.plist names use it too. The bundle id (`dev.verticaltabterminal.app`), data folder and `TERM_PROGRAM` are unchanged, so saved tabs and settings carry over. The focused tab's title stays in its panel header and the status bar.
+- [x] Right-click a tab (sidebar row or panel header) → **Rename tab** / **Close tab**. Rename edits the name in place (Enter saves, Esc or clicking elsewhere cancels, empty restores the program's title); with the rail showing it uses the palette's rename field.
+- Tests: headless UI tests for the ✕ button, right-click → Rename (Enter saves, Esc cancels) and right-click → Close. Click-level check by computer use: "AgCLI" in the title bar and menu bar, ✕ shown on the focused and hovered rows, ✕ closes an unfocused tab.
+
