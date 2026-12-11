@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M1 implemented, waiting for your hand test and OK** (M0 done). Plan approved 2026-12-11.
+Status: **M2 in progress** (M0, M1 done). Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -206,7 +206,7 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [x] Keyboard encoding, Cmd C/V with bracketed paste, selection, scrollback with trackpad scrolling, mouse reporting, IME preedit inline at the cursor
 - [x] Debounced resize of grid + PTY on window resize
 - [x] Exited shell keeps the tab with "Process exited with code N. Press Enter to restart." (Q3)
-- [ ] Hand test by you (see "Done when")
+- [x] Hand test by you: vim, htop, tmux, less, git log, truecolor, Telex/Japanese IME, resize, scrollback, copy/paste, exit and restart all confirmed working (2026-12-11)
 - Tests: env builder, key/mouse encoders, OSC scanner, theme contrast ≥ 4.5:1. **Added:** PTY integration tests (exit code, bell, OSC through the real reader, device-status replies, resize, typed input), palette, snapshot colours and wide characters, box-drawing geometry. 35 tests pass.
 - Deferred, with a home: left/right-specific Option-as-Meta needs the AppKit modifier monitor (M7, with settings); holding a letter currently follows macOS press-and-hold (accent menu) instead of key repeat, revisit in M7.
 - Theme finding: faint text `#8B9099` on the focused tab row `#262A31` is 4.49:1, so focused rows use the muted token for meta text (tested).
