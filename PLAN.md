@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M3 implemented, waiting for your hand test and OK** (M0–M2 done). Plan approved 2026-12-11.
+Status: **M4 in progress** (M0–M3 done). Open gaps are tracked in §8. Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -234,7 +234,8 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - [x] Coloured 2 px tree line; ⌘T opens the new tab in the focused group's cwd; ⌘⇧[ collapses; → / ← expand and collapse
 - [x] Drag and drop: reorder tabs, move a tab into or out of a group, reorder groups, drop on an ungrouped tab → "Create group"
 - [x] Reusable single-line text field (selection, IME, paste) for the rename field, the palette and tab rename later
-- [ ] Hand test by you (see "Done when")
+- [x] Click-level checks by computer use (2026-12-11): new group, recolour, collapse/expand, new tab in group, ungroup, close group, saved file matches. Found and fixed: the "Group options" tooltip covered the menu's name field.
+- [x] Hand test by you (2026-12-11): rename by typing, drag and drop (tabs, groups, "Create group" offer), collapsed error/bell signals, close-group confirmation, folder picker, quit and restore all confirmed
 - Decisions made in M3 (tell me if you want them different):
   - "New group" (footer or Shell menu) creates a group holding a new tab in the focused tab's folder, named "Group N" with the next unused colour, and opens its menu with the name selected.
   - Drag a tab over a row: the top half inserts above, the bottom half below (a blue line shows where). Dropping on a group header adds the tab to the end of the group; on "Ungrouped" it becomes the first ungrouped tab; below the list it goes last.
@@ -286,3 +287,20 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - **Q5** ⌘, **opens `settings.json`** in the default editor; changes apply through hot reload.
 - **Q6** Bundle identifier: **`dev.verticaltabterminal.app`**.
 - **Q7** **`git init`** with local commits on `main`, no remote (you will add one later).
+
+## 8. Known gaps and where they get fixed
+
+Every gap found so far has an owner milestone; each one is ticked here when it is fixed.
+
+| # | Gap | Found | Fix | Milestone |
+|---|---|---|---|---|
+| G1 | Computer use only gets **click** access to this app (it counts as a terminal): it cannot type, drag, right-click or press shortcuts, so those checks needed you. | M3 | Headless UI tests with GPUI's test harness (simulated keystrokes, IME text and mouse drags) for group rename, drag and drop, show beside / hide, and every shortcut; each later milestone adds its own. Plus `scripts/dev-bundle.sh` to build and register a development `.app`, so click-level visual checks are repeatable. | M4, then every milestone |
+| G2 | "Move group to new window" is shown but disabled. | M3 | Multi-window: move a group's tabs (live terminals) into a new window; session file already stores a list of windows. | M5 |
+| G3 | Cmd-click on URLs and file paths does nothing. | M1 | URL detection (`linkify`) and path detection under the pointer; Cmd-hover underline. | M5 |
+| G4 | Title-bar sidebar toggle and ⚙ settings buttons are not wired. | M4 | Sidebar toggle with ⌘B and the rail (M5); ⚙ opens `settings.json` (M7). | M5, M7 |
+| G5 | Tabs never show **Running** (green dot, pulse); status comes only from exit codes and bells. | M2 | OSC 133 + `tcgetpgrp` status detection and shell integration. | M6 |
+| G6 | Option-as-Meta cannot tell left from right Option (GPUI has one `alt` flag). | M1 | `NSEvent` flags-changed monitor reading the device-dependent masks. | M7 |
+| G7 | Holding a letter shows the macOS accent menu instead of repeating the key. | M1 | Disable press-and-hold for the terminal view (`ApplePressAndHoldEnabled` for our bundle, or handle held keys directly). | M7 |
+
+Housekeeping (not product gaps): the git-ignored `build-cache/` folder left by the M0 spikes can be deleted by hand; a local hook blocks shell commands that mention it.
+
