@@ -4,8 +4,9 @@
 #   scripts/bundle-macos.sh
 #
 # Optional, through environment variables:
-#   VTT_SIGN_IDENTITY   "Developer ID Application: …" — sign with Hardened Runtime
-#                       (ad-hoc signing is used when unset)
+#   VTT_SIGN_IDENTITY   "Developer ID Application: …" — sign with Hardened Runtime.
+#                       When unset, your Apple Development certificate is used if you
+#                       have one (stable identity), else ad-hoc (see scripts/signing.sh).
 #   VTT_NOTARY_PROFILE  keychain profile created with `xcrun notarytool store-credentials`
 #                       — notarise and staple (needs VTT_SIGN_IDENTITY)
 #
@@ -14,6 +15,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/signing.sh"
 OUT="$ROOT/dist"
 APP="$OUT/AgCLI.app"
 BIN="vertical-tab-terminal"
@@ -50,13 +52,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
-if [[ -n "${VTT_SIGN_IDENTITY:-}" ]]; then
-  echo "==> Signing with $VTT_SIGN_IDENTITY (Hardened Runtime)"
-  codesign --force --options runtime --timestamp --sign "$VTT_SIGN_IDENTITY" "$APP"
-else
-  echo "==> Signing ad-hoc (set VTT_SIGN_IDENTITY to sign for distribution)"
-  codesign --force --sign - "$APP"
-fi
+sign_bundle "$APP"
 
 if [[ -n "${VTT_NOTARY_PROFILE:-}" ]]; then
   echo "==> Notarising"

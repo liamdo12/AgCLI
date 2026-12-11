@@ -48,12 +48,20 @@ scripts/bundle-macos.sh
 This builds Apple Silicon and Intel binaries, joins them with `lipo`, and writes
 `dist/AgCLI.app` (Info.plist from `packaging/Info.plist.in`: bundle id
 `dev.verticaltabterminal.app`, macOS 13.0 or later, Retina; icon from
-`packaging/icon-1024.png`, drawn by `scripts/make-icon.py`). It is signed ad-hoc unless
-these are set:
+`packaging/icon-1024.png`, drawn by `scripts/make-icon.py`). Signing (shared with
+`scripts/dev-bundle.sh` through `scripts/signing.sh`):
 
 - `VTT_SIGN_IDENTITY="Developer ID Application: …"` signs with the Hardened Runtime.
 - `VTT_NOTARY_PROFILE=<profile>` also notarises and staples, using a keychain profile
   made with `xcrun notarytool store-credentials`.
+- Otherwise your Apple Development certificate is used if you have one (Xcode creates
+  it), else ad-hoc.
+
+Why it matters: macOS remembers folder permissions (Downloads, Desktop, Documents) per
+code signature. An ad-hoc signature changes with every rebuild, so macOS asks again each
+time; a certificate keeps the app's identity, so one approval lasts. The request comes
+from your shell's startup files touching those folders (for example a tool installed in
+`~/Downloads` and added to `PATH`), which every terminal app has to be allowed once.
 
 macOS shows bell notifications only for apps run from a bundle.
 

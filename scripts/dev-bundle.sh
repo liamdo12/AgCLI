@@ -5,14 +5,16 @@
 #   scripts/dev-bundle.sh --open     # ...and launch it with a throwaway data folder
 #   scripts/dev-bundle.sh --clean    # quit it, unregister it and delete it
 #
-# The bundle is ad-hoc signed and registered with LaunchServices so tools that look
-# apps up by bundle id can find it. With --open it runs on a temporary
+# The bundle is signed with your development certificate when you have one (so
+# macOS privacy permissions persist across rebuilds; see scripts/signing.sh) and
+# registered with LaunchServices so tools that look apps up by bundle id can find it. With --open it runs on a temporary
 # VTT_DATA_DIR, so the real session in Application Support is never touched.
 # Release bundles (universal, signed, notarised) come from scripts/bundle-macos.sh;
 # both use packaging/Info.plist.in.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/signing.sh"
 OUT="$ROOT/dist/dev"
 APP="$OUT/AgCLI.app"
 BIN_NAME="vertical-tab-terminal"
@@ -40,7 +42,7 @@ mkdir -p "$APP/Contents/MacOS"
 cp "$OUT/install/bin/$BIN_NAME" "$APP/Contents/MacOS/"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)-dev"
 sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/Info.plist.in" > "$APP/Contents/Info.plist"
-codesign --sign - --force "$APP" >/dev/null
+sign_bundle "$APP"
 "$LSREGISTER" -f "$APP"
 echo "created $APP"
 
