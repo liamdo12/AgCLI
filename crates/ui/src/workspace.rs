@@ -72,6 +72,8 @@ pub struct Workspace {
     pub(crate) rail: bool,
     /// Bumped on every sidebar toggle so the width animation restarts.
     rail_toggles: usize,
+    /// Re-render when settings (or a settings problem) change.
+    _settings_observers: Vec<Subscription>,
 }
 
 impl Workspace {
@@ -104,6 +106,10 @@ impl Workspace {
             palette: None,
             rail: false,
             rail_toggles: 0,
+            _settings_observers: vec![
+                cx.observe_global::<Settings>(|_, cx| cx.notify()),
+                cx.observe_global::<crate::settings::SettingsProblem>(|_, cx| cx.notify()),
+            ],
         };
         let tabs: Vec<(TabId, PathBuf)> = workspace
             .session

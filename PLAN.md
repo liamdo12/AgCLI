@@ -303,6 +303,7 @@ Every milestone ends with: a plain `cargo build` (test-only GPUI APIs compile un
 - [x] G7: held letters repeat (handled before the macOS accent menu sees them); IME composition is unaffected
 - [x] G8: palette search ignores Vietnamese and Latin diacritics both ways
 - [x] Log file `~/Library/Logs/VerticalTabTerminal/vtt.log` with a panic hook (D8)
+- [x] End-to-end hot reload in the real app (2026-12-11): editing `settings.json` from outside changed the font live (grid 143×39 → 104×28); a typo kept the previous settings and showed in the status bar; removing it cleared the warning. Found and fixed: the warning was logged but not drawn, because the window view stayed cached; workspaces now re-render when settings change (the headless test platform redraws everything, so only the real app showed this).
 - [x] Walk through every acceptance check in the spec and record the results here (§9)
 - [ ] Hand test by you (see "Done when")
 - Bundle run (2026-12-11): universal binary (x86_64 + arm64), Info.plist valid, ad-hoc signature valid, minimum macOS 13.0, icon included; signing and notarisation paths need your Developer ID to exercise

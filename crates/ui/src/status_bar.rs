@@ -81,6 +81,7 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
                 bar.child(
                     div()
                         .id("settings-problem")
+                        .debug_selector(|| "settings-problem".to_owned())
                         .min_w_0()
                         .max_w(px(360.))
                         .truncate()

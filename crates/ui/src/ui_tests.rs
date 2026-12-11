@@ -471,6 +471,11 @@ fn bad_settings_keep_the_last_good_ones_and_report_the_problem(cx: &mut TestAppC
         problem.is_some_and(|p| p.contains("colour")),
         "the typo is reported"
     );
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-problem").is_some(),
+        "the status bar shows the problem"
+    );
 
     cx.update(|_, cx| crate::settings_watch::apply(Settings::parse("{}"), cx));
     assert!(
