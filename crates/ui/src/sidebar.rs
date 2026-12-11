@@ -1,15 +1,74 @@
-//! The 280px vertical tab sidebar: search button, tab rows (grouped, then
-//! ungrouped), and the footer with "New tab" / "New group".
+//! The 280px vertical tab sidebar: search button, groups (header + indented tabs
+//! joined by a line in the group colour), ungrouped tabs, and the footer.
+//! Supports drag and drop and full keyboard navigation.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rgb, svg,
+    AnyElement, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div,
+    prelude::*, px, radians, rgb, svg,
 };
-use model::{Tab, TabId, TabStatus};
+use model::{Group, GroupId, Tab, TabDrop, TabId, TabStatus};
 
 use crate::assets::icon;
-use crate::workspace::{Workspace, display_title};
-use crate::{NewTab, SIDEBAR_KEY_CONTEXT, SidebarCancel, SidebarConfirm, SidebarNext, SidebarPrevious};
+use crate::status_bar::group_hex;
+use crate::workspace::{DropHint, SidebarItem, Workspace, display_path, display_title};
+use crate::{
+    NewGroup, NewTab, SIDEBAR_KEY_CONTEXT, SidebarCancel, SidebarCollapse, SidebarConfirm, SidebarExpand,
+    SidebarNext, SidebarPrevious, group_menu,
+};
+
+/// A tab being dragged in the sidebar.
+#[derive(Clone, Debug)]
+pub struct DraggedTab {
+    pub tab: TabId,
+    pub title: SharedString,
+    pub group: Option<GroupId>,
+}
+
+/// A group (by its header) being dragged in the sidebar.
+#[derive(Clone, Debug)]
+pub struct DraggedGroup {
+    pub group: GroupId,
+    pub name: SharedString,
+    pub color: u32,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        drag_ghost(self.title.clone(), None)
+    }
+}
+
+impl Render for DraggedGroup {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        drag_ghost(self.name.clone(), Some(self.color))
+    }
+}
+
+fn drag_ghost(label: SharedString, chip: Option<u32>) -> impl IntoElement {
+    div()
+        .w(px(240.))
+        .h(px(theme::size::TAB_ROW))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(theme::radius::TAB))
+        .bg(rgb(theme::bg::POPOVER))
+        .border_1()
+        .border_color(rgb(theme::border::POPOVER))
+        .shadow_md()
+        .opacity(0.92)
+        .font_family(theme::font::UI)
+        .text_size(px(theme::size::UI_FONT))
+        .text_color(rgb(theme::text::PRIMARY))
+        .map(|row| match chip {
+            Some(colour) => row.child(chip_el(label, colour)),
+            None => row
+                .child(icon_el(icon::PROMPT, theme::status::IDLE, 14.))
+                .child(label),
+        })
+}
 
 pub(crate) fn render(
     workspace: &Workspace,
@@ -17,33 +76,62 @@ pub(crate) fn render(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let sidebar_focused = workspace.sidebar_focus.is_focused(window);
+    let cursor = if sidebar_focused {
+        workspace.sidebar_cursor
+    } else {
+        None
+    };
+    let dragging = cx.has_active_drag();
+    let hint = if dragging { workspace.drop_hint } else { None };
     let session = &workspace.session;
     let mut list: Vec<AnyElement> = Vec::new();
-    let mut current_group = None;
-    let mut ungrouped_label_shown = false;
-    for tab in &session.tabs {
-        if tab.group != current_group {
-            current_group = tab.group;
-            if let Some(group) = tab.group.and_then(|g| session.group(g)) {
-                list.push(section_label(group.name.clone().into()).into_any_element());
-            }
+
+    for group in &session.groups {
+        list.push(group_header(workspace, group, cursor, hint, window, cx).into_any_element());
+        if !group.collapsed {
+            let rows: Vec<AnyElement> = session
+                .group_tabs(group.id)
+                .map(|tab| tab_row(workspace, tab, cursor, hint, cx).into_any_element())
+                .collect();
+            list.push(
+                div()
+                    .ml(px(20.))
+                    .mr(px(8.))
+                    .pl(px(2.))
+                    .border_l_2()
+                    .border_color(rgb(group_hex(group.color)))
+                    .children(rows)
+                    .into_any_element(),
+            );
         }
-        if tab.group.is_none() && !ungrouped_label_shown {
-            ungrouped_label_shown = true;
-            list.push(section_label("Ungrouped".into()).into_any_element());
+    }
+
+    let ungrouped: Vec<&Tab> = session.tabs.iter().filter(|t| t.group.is_none()).collect();
+    if !ungrouped.is_empty() || dragging {
+        list.push(ungrouped_label(cx).into_any_element());
+    }
+    for tab in ungrouped {
+        list.push(
+            div()
+                .mx(px(8.))
+                .child(tab_row(workspace, tab, cursor, hint, cx))
+                .into_any_element(),
+        );
+        if let Some(offer) = workspace.group_offer.filter(|o| o.dropped == tab.id) {
+            list.push(group_offer(offer.target, offer.dropped, cx).into_any_element());
         }
-        let keyboard_cursor = sidebar_focused && workspace.sidebar_cursor == Some(tab.id);
-        list.push(tab_row(workspace, tab, keyboard_cursor, cx).into_any_element());
     }
 
     div()
         .id("sidebar")
         .key_context(SIDEBAR_KEY_CONTEXT)
         .track_focus(&workspace.sidebar_focus)
-        .on_action(cx.listener(move_cursor_up))
-        .on_action(cx.listener(move_cursor_down))
+        .on_action(cx.listener(|ws, _: &SidebarPrevious, _, cx| move_cursor(ws, -1, cx)))
+        .on_action(cx.listener(|ws, _: &SidebarNext, _, cx| move_cursor(ws, 1, cx)))
         .on_action(cx.listener(confirm))
         .on_action(cx.listener(cancel))
+        .on_action(cx.listener(expand))
+        .on_action(cx.listener(collapse))
         .w(px(theme::size::SIDEBAR))
         .flex_none()
         .h_full()
@@ -58,9 +146,11 @@ pub(crate) fn render(
                 .id("tab-list")
                 .flex_1()
                 .min_h_0()
+                .flex()
+                .flex_col()
                 .overflow_y_scroll()
-                .pb(px(8.))
-                .children(list),
+                .children(list)
+                .child(end_drop_zone(cx)),
         )
         .child(footer(cx))
 }
@@ -92,26 +182,221 @@ fn search_button() -> impl IntoElement {
         )
 }
 
-fn section_label(text: SharedString) -> impl IntoElement {
+/// A 2px line showing where a dragged item will land.
+fn drop_line(top: bool) -> impl IntoElement {
     div()
-        .px(px(16.))
-        .pt(px(10.))
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(2.))
+        .map(|d| if top { d.top(px(-1.)) } else { d.bottom(px(-1.)) })
+        .rounded_full()
+        .bg(rgb(theme::GroupColorToken::Blue.hex()))
+}
+
+fn chip_el(name: SharedString, colour: u32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .max_w(px(120.))
+        .truncate()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .bg(rgb(colour))
+        .text_size(px(theme::size::UI_FONT_SMALL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::GroupColorToken::CHIP_TEXT))
+        .child(name)
+}
+
+fn group_header(
+    workspace: &Workspace,
+    group: &Group,
+    cursor: Option<SidebarItem>,
+    hint: Option<DropHint>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let id = group.id;
+    let colour = group_hex(group.color);
+    let signals = workspace.session.group_signals(id);
+    let keyboard_cursor = cursor == Some(SidebarItem::Group(id));
+    let name: SharedString = if group.name.is_empty() {
+        "Group".into()
+    } else {
+        group.name.clone().into()
+    };
+    let dragged = DraggedGroup {
+        group: id,
+        name: name.clone(),
+        color: colour,
+    };
+    let hint_line = match hint {
+        Some(DropHint::Group { before: Some(b) }) if b == id => Some(true),
+        _ => None,
+    };
+    let menu_open = workspace.group_menu.as_ref().is_some_and(|m| m.group == id);
+    let chevron = svg()
+        .path(icon::CHEVRON)
+        .size(px(12.))
+        .flex_none()
+        .text_color(rgb(theme::text::MUTED))
+        .when(group.collapsed, |s| {
+            s.with_transformation(Transformation::rotate(radians(-std::f32::consts::FRAC_PI_2)))
+        });
+    let collapsed_badges = group.collapsed.then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .when(signals.bell, |d| {
+                d.child(icon_el(icon::BELL, theme::status::BELL, 13.))
+            })
+            .when(signals.error, |d| {
+                d.child(icon_el(icon::ERROR, theme::status::ERROR, 13.))
+            })
+            .child(
+                div()
+                    .px(px(5.))
+                    .rounded(px(4.))
+                    .bg(rgb(theme::bg::INPUT))
+                    .border_1()
+                    .border_color(rgb(theme::border::CONTROL))
+                    .text_size(px(theme::size::UI_FONT_SMALL))
+                    .text_color(rgb(theme::text::MUTED))
+                    .child(signals.tabs.to_string()),
+            )
+    });
+
+    div()
+        .relative()
+        .mx(px(8.))
+        .mt(px(6.))
+        .child(
+            div()
+                .id(("group", id.0))
+                .h(px(theme::size::TAB_ROW))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(theme::radius::TAB))
+                .border_1()
+                .border_color(focus_ring(keyboard_cursor))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
+                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .on_click(cx.listener(move |ws, _, window, cx| ws.toggle_group(id, window, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |ws, _, window, cx| ws.open_group_menu(id, window, cx)),
+                )
+                .on_drag(dragged, |d: &DraggedGroup, _, _, cx| cx.new(|_| d.clone()))
+                .on_drag_move::<DraggedGroup>(cx.listener(
+                    move |ws, e: &DragMoveEvent<DraggedGroup>, _, cx| {
+                        if e.bounds.contains(&e.event.position) {
+                            let top = e.event.position.y < e.bounds.center().y;
+                            let before = if top { Some(id) } else { ws.group_after(id) };
+                            ws.set_drop_hint(Some(DropHint::Group { before }), cx);
+                        }
+                    },
+                ))
+                .on_drop(cx.listener(move |ws, d: &DraggedTab, window, cx| {
+                    ws.drop_tab(d, TabDrop::IntoGroup(id), window, cx)
+                }))
+                .on_drop(
+                    cx.listener(move |ws, d: &DraggedGroup, window, cx| {
+                        ws.drop_group(d, Some(id), window, cx)
+                    }),
+                )
+                .child(chevron)
+                .child(chip_el(name, colour))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme::font::TERMINAL)
+                        .text_size(px(theme::size::UI_FONT_SMALL))
+                        .text_color(rgb(theme::text::FAINT))
+                        .child(display_path(&group.cwd)),
+                )
+                .children(collapsed_badges)
+                .child(
+                    div()
+                        .id(("group-more", id.0))
+                        .flex_none()
+                        .size(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::radius::BUTTON))
+                        .text_color(rgb(theme::text::MUTED))
+                        .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                        .tooltip(|window, cx| crate::tooltip::Tooltip::text("Group options", window, cx))
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            cx.stop_propagation();
+                            ws.open_group_menu(id, window, cx);
+                        }))
+                        .child(icon_el(icon::MORE, theme::text::MUTED, 14.)),
+                ),
+        )
+        .when_some(hint_line, |d, top| d.child(drop_line(top)))
+        .when(menu_open, |d| {
+            d.child(group_menu::render(workspace, id, window, cx))
+        })
+}
+
+fn focus_ring(on: bool) -> gpui::Hsla {
+    if on {
+        rgb(theme::GroupColorToken::Blue.hex()).into()
+    } else {
+        gpui::transparent_black()
+    }
+}
+
+fn ungrouped_label(cx: &mut Context<Workspace>) -> impl IntoElement {
+    div()
+        .id("ungrouped-label")
+        .mx(px(8.))
+        .px(px(8.))
+        .pt(px(12.))
         .pb(px(4.))
+        .rounded(px(theme::radius::TAB))
         .text_size(px(theme::size::UI_FONT_SMALL))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(theme::text::FAINT))
-        .child(text)
+        .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::SHOWN_TAB)))
+        .on_drop(
+            cx.listener(|ws, d: &DraggedTab, window, cx| ws.drop_tab(d, TabDrop::UngroupedStart, window, cx)),
+        )
+        .child("Ungrouped")
+}
+
+/// Empty space under the list: drop here to move a tab to the end, or a group last.
+fn end_drop_zone(cx: &mut Context<Workspace>) -> impl IntoElement {
+    div()
+        .id("sidebar-end")
+        .flex_1()
+        .min_h(px(32.))
+        .on_drop(
+            cx.listener(|ws, d: &DraggedTab, window, cx| ws.drop_tab(d, TabDrop::UngroupedEnd, window, cx)),
+        )
+        .on_drop(cx.listener(|ws, d: &DraggedGroup, window, cx| ws.drop_group(d, None, window, cx)))
 }
 
 fn tab_row(
     workspace: &Workspace,
     tab: &Tab,
-    keyboard_cursor: bool,
+    cursor: Option<SidebarItem>,
+    hint: Option<DropHint>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let layout = &workspace.session.layout;
-    let focused = layout.focused == tab.id;
-    let shown = layout.shown.contains(&tab.id);
+    let id = tab.id;
+    let focused = layout.focused == id;
+    let shown = layout.shown.contains(&id);
     let background = if focused {
         Some(theme::selection::FOCUSED_TAB)
     } else if shown {
@@ -119,55 +404,128 @@ fn tab_row(
     } else {
         None
     };
-    // Meta text on the focused row uses the muted colour for contrast (see theme).
     let meta = match tab.status {
         TabStatus::Error { code } => Some((format!("exit {code}"), theme::status::ERROR_TEXT)),
         _ => None,
     };
-    let id = tab.id;
+    let title: SharedString = display_title(tab).into();
+    let dragged = DraggedTab {
+        tab: id,
+        title: title.clone(),
+        group: tab.group,
+    };
+    let hint_line = match hint {
+        Some(DropHint::Tab(TabDrop::Before(t))) if t == id => Some(true),
+        Some(DropHint::Tab(TabDrop::After(t))) if t == id => Some(false),
+        _ => None,
+    };
     div()
-        .id(("tab", id.0))
-        .mx(px(8.))
-        .h(px(theme::size::TAB_ROW))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(theme::radius::TAB))
-        .border_1()
-        .border_color(if keyboard_cursor {
-            rgb(theme::GroupColorToken::Blue.hex())
-        } else {
-            gpui::transparent_black().into()
-        })
-        .when_some(background, |row, bg| row.bg(rgb(bg)))
-        .when(!focused, |row| {
-            row.hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
-        })
-        .cursor_pointer()
-        .on_click(cx.listener(move |workspace, _, window, cx| workspace.activate_tab(id, window, cx)))
-        .child(status_icon(tab.status))
+        .relative()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(if focused {
-                    theme::text::PRIMARY
-                } else {
-                    theme::text::SECONDARY
+                .id(("tab", id.0))
+                .h(px(theme::size::TAB_ROW))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(theme::radius::TAB))
+                .border_1()
+                .border_color(focus_ring(cursor == Some(SidebarItem::Tab(id))))
+                .when_some(background, |row, bg| row.bg(rgb(bg)))
+                .when(!focused, |row| {
+                    row.hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(id, window, cx)))
+                .on_drag(dragged, |d: &DraggedTab, _, _, cx| cx.new(|_| d.clone()))
+                .on_drag_move::<DraggedTab>(cx.listener(move |ws, e: &DragMoveEvent<DraggedTab>, _, cx| {
+                    if e.bounds.contains(&e.event.position) {
+                        let top = e.event.position.y < e.bounds.center().y;
+                        let target = if top {
+                            TabDrop::Before(id)
+                        } else {
+                            TabDrop::After(id)
+                        };
+                        ws.set_drop_hint(Some(DropHint::Tab(target)), cx);
+                    }
                 }))
-                .child(display_title(tab)),
+                .on_drop(cx.listener(move |ws, d: &DraggedTab, window, cx| {
+                    ws.drop_tab(d, TabDrop::Before(id), window, cx)
+                }))
+                .child(status_icon(tab.status))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(if focused {
+                            theme::text::PRIMARY
+                        } else {
+                            theme::text::SECONDARY
+                        }))
+                        .child(title),
+                )
+                .when_some(meta, |row, (text, colour)| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(theme::size::UI_FONT_SMALL))
+                            .text_color(rgb(colour))
+                            .child(text),
+                    )
+                }),
         )
-        .when_some(meta, |row, (text, colour)| {
-            row.child(
-                div()
-                    .flex_none()
-                    .text_size(px(theme::size::UI_FONT_SMALL))
-                    .text_color(rgb(colour))
-                    .child(text),
-            )
-        })
+        .when_some(hint_line, |d, top| d.child(drop_line(top)))
+}
+
+/// Shown under a tab that was dropped next to another ungrouped tab.
+fn group_offer(target: TabId, dropped: TabId, cx: &mut Context<Workspace>) -> impl IntoElement {
+    div()
+        .mx(px(8.))
+        .my(px(4.))
+        .p(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(theme::radius::SEARCH))
+        .bg(rgb(theme::bg::POPOVER))
+        .border_1()
+        .border_color(rgb(theme::border::POPOVER))
+        .text_size(px(theme::size::UI_FONT_SMALL))
+        .text_color(rgb(theme::text::SECONDARY))
+        .child(div().flex_1().child("Group these two tabs?"))
+        .child(
+            div()
+                .id("offer-create-group")
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(theme::radius::BUTTON))
+                .bg(rgb(theme::GroupColorToken::Blue.hex()))
+                .text_color(rgb(theme::GroupColorToken::CHIP_TEXT))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .on_click(cx.listener(move |ws, _, window, cx| {
+                    ws.create_group_from(vec![target, dropped], window, cx)
+                }))
+                .child("Create group"),
+        )
+        .child(
+            div()
+                .id("offer-dismiss")
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::radius::BUTTON))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .on_click(cx.listener(|ws, _, _, cx| {
+                    ws.group_offer = None;
+                    cx.notify();
+                }))
+                .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
+        )
 }
 
 /// Every status has its own shape as well as its own colour.
@@ -208,7 +566,7 @@ pub(crate) fn icon_el(path: &'static str, colour: u32, size: f32) -> impl IntoEl
 }
 
 fn footer(cx: &mut Context<Workspace>) -> impl IntoElement {
-    let button = |id: &'static str, icon_path: &'static str, label: &'static str, enabled: bool| {
+    let button = |id: &'static str, icon_path: &'static str, label: &'static str| {
         div()
             .id(id)
             .flex_1()
@@ -218,24 +576,10 @@ fn footer(cx: &mut Context<Workspace>) -> impl IntoElement {
             .items_center()
             .gap(px(6.))
             .rounded(px(theme::radius::SEARCH))
-            .text_color(rgb(if enabled {
-                theme::text::SECONDARY
-            } else {
-                theme::text::FAINT
-            }))
-            .when(enabled, |b| {
-                b.cursor_pointer()
-                    .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
-            })
-            .child(icon_el(
-                icon_path,
-                if enabled {
-                    theme::text::SECONDARY
-                } else {
-                    theme::text::FAINT
-                },
-                14.,
-            ))
+            .text_color(rgb(theme::text::SECONDARY))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
+            .child(icon_el(icon_path, theme::text::SECONDARY, 14.))
             .child(label)
     };
     div()
@@ -246,43 +590,51 @@ fn footer(cx: &mut Context<Workspace>) -> impl IntoElement {
         .border_t_1()
         .border_color(rgb(theme::border::DIVIDER))
         .child(
-            button("footer-new-tab", icon::PLUS, "New tab", true)
+            button("footer-new-tab", icon::PLUS, "New tab")
                 .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(NewTab), cx))),
         )
-        .child(button("footer-new-group", icon::FOLDER_PLUS, "New group", false))
+        .child(
+            button("footer-new-group", icon::FOLDER_PLUS, "New group")
+                .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(NewGroup), cx))),
+        )
 }
 
-fn visible_tabs(workspace: &Workspace) -> Vec<TabId> {
-    workspace.session.tabs.iter().map(|t| t.id).collect()
+/// Rows the keyboard cursor visits, top to bottom (tabs of collapsed groups are skipped).
+pub(crate) fn visible_items(workspace: &Workspace) -> Vec<SidebarItem> {
+    let session = &workspace.session;
+    let mut items = Vec::new();
+    for group in &session.groups {
+        items.push(SidebarItem::Group(group.id));
+        if !group.collapsed {
+            items.extend(session.group_tabs(group.id).map(|t| SidebarItem::Tab(t.id)));
+        }
+    }
+    items.extend(
+        session
+            .tabs
+            .iter()
+            .filter(|t| t.group.is_none())
+            .map(|t| SidebarItem::Tab(t.id)),
+    );
+    items
 }
 
 fn move_cursor(workspace: &mut Workspace, delta: isize, cx: &mut Context<Workspace>) {
-    let tabs = visible_tabs(workspace);
+    let items = visible_items(workspace);
     let current = workspace
         .sidebar_cursor
-        .unwrap_or(workspace.session.layout.focused);
-    let index = tabs.iter().position(|t| *t == current).unwrap_or(0) as isize;
-    let next = (index + delta).clamp(0, tabs.len() as isize - 1) as usize;
-    workspace.sidebar_cursor = Some(tabs[next]);
+        .unwrap_or(SidebarItem::Tab(workspace.session.layout.focused));
+    let index = items.iter().position(|i| *i == current).unwrap_or(0) as isize;
+    let next = (index + delta).clamp(0, items.len() as isize - 1) as usize;
+    workspace.sidebar_cursor = Some(items[next]);
     cx.notify();
 }
 
-fn move_cursor_up(
-    workspace: &mut Workspace,
-    _: &SidebarPrevious,
-    _: &mut Window,
-    cx: &mut Context<Workspace>,
-) {
-    move_cursor(workspace, -1, cx);
-}
-
-fn move_cursor_down(workspace: &mut Workspace, _: &SidebarNext, _: &mut Window, cx: &mut Context<Workspace>) {
-    move_cursor(workspace, 1, cx);
-}
-
 fn confirm(workspace: &mut Workspace, _: &SidebarConfirm, window: &mut Window, cx: &mut Context<Workspace>) {
-    if let Some(tab) = workspace.sidebar_cursor {
-        workspace.activate_tab(tab, window, cx);
+    match workspace.sidebar_cursor {
+        Some(SidebarItem::Tab(tab)) => workspace.activate_tab(tab, window, cx),
+        Some(SidebarItem::Group(group)) => workspace.toggle_group(group, window, cx),
+        None => {}
     }
 }
 
@@ -290,4 +642,35 @@ fn cancel(workspace: &mut Workspace, _: &SidebarCancel, window: &mut Window, cx:
     workspace.sidebar_cursor = None;
     workspace.focus_terminal(window, cx);
     cx.notify();
+}
+
+/// →: expand a collapsed group, or step into its first tab.
+fn expand(workspace: &mut Workspace, _: &SidebarExpand, window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(SidebarItem::Group(group)) = workspace.sidebar_cursor {
+        let collapsed = workspace.session.group(group).is_some_and(|g| g.collapsed);
+        if collapsed {
+            workspace.set_group_collapsed(group, false, window, cx);
+        } else {
+            move_cursor(workspace, 1, cx);
+        }
+    }
+}
+
+/// ←: collapse the group under the cursor (or the group of the tab under it).
+fn collapse(
+    workspace: &mut Workspace,
+    _: &SidebarCollapse,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let group = match workspace.sidebar_cursor {
+        Some(SidebarItem::Group(g)) => Some(g),
+        Some(SidebarItem::Tab(t)) => workspace.session.tab(t).and_then(|t| t.group),
+        None => None,
+    };
+    if let Some(group) = group {
+        workspace.set_group_collapsed(group, true, window, cx);
+        workspace.sidebar_cursor = Some(SidebarItem::Group(group));
+        cx.notify();
+    }
 }

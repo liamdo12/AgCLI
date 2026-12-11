@@ -10,10 +10,12 @@ use model::Session;
 use ui::assets::Assets;
 use ui::settings::Settings;
 use ui::store::{SessionStore, data_dir, home_dir};
+use ui::text_field;
 use ui::workspace::Workspace;
 use ui::{
-    CloseTab, Copy, FocusSidebar, NewTab, Paste, SIDEBAR_KEY_CONTEXT, ScrollPageDown, ScrollPageUp,
-    SidebarCancel, SidebarConfirm, SidebarNext, SidebarPrevious, TERMINAL_KEY_CONTEXT,
+    CloseTab, Copy, FocusSidebar, NewGroup, NewTab, Paste, SIDEBAR_KEY_CONTEXT, ScrollPageDown, ScrollPageUp,
+    SidebarCancel, SidebarCollapse, SidebarConfirm, SidebarExpand, SidebarNext, SidebarPrevious,
+    TERMINAL_KEY_CONTEXT, TEXT_FIELD_KEY_CONTEXT, ToggleGroupCollapse,
 };
 
 gpui::actions!(
@@ -103,6 +105,25 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", SidebarNext, sidebar),
         KeyBinding::new("enter", SidebarConfirm, sidebar),
         KeyBinding::new("escape", SidebarCancel, sidebar),
+        KeyBinding::new("right", SidebarExpand, sidebar),
+        KeyBinding::new("left", SidebarCollapse, sidebar),
+        KeyBinding::new("cmd-shift-[", ToggleGroupCollapse, None),
+        KeyBinding::new("cmd-{", ToggleGroupCollapse, None),
+    ]);
+    let field = Some(TEXT_FIELD_KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("backspace", text_field::Backspace, field),
+        KeyBinding::new("delete", text_field::Delete, field),
+        KeyBinding::new("left", text_field::Left, field),
+        KeyBinding::new("right", text_field::Right, field),
+        KeyBinding::new("home", text_field::Home, field),
+        KeyBinding::new("end", text_field::End, field),
+        KeyBinding::new("cmd-left", text_field::Home, field),
+        KeyBinding::new("cmd-right", text_field::End, field),
+        KeyBinding::new("cmd-a", text_field::SelectAll, field),
+        KeyBinding::new("cmd-v", text_field::PasteText, field),
+        KeyBinding::new("enter", text_field::Confirm, field),
+        KeyBinding::new("escape", text_field::Cancel, field),
     ]);
 }
 
@@ -121,6 +142,8 @@ fn set_menus(cx: &mut App) {
             name: "Shell".into(),
             items: vec![
                 MenuItem::action("New Tab", NewTab),
+                MenuItem::action("New Group", NewGroup),
+                MenuItem::separator(),
                 MenuItem::action("Close Tab", CloseTab),
             ],
             disabled: false,
@@ -132,7 +155,10 @@ fn set_menus(cx: &mut App) {
         },
         Menu {
             name: "View".into(),
-            items: vec![MenuItem::action("Focus Sidebar", FocusSidebar)],
+            items: vec![
+                MenuItem::action("Focus Sidebar", FocusSidebar),
+                MenuItem::action("Collapse/Expand Group", ToggleGroupCollapse),
+            ],
             disabled: false,
         },
     ]);

@@ -9,14 +9,15 @@ use gpui::{
     AppContext as _, BorrowAppContext, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement,
     Render, Styled, Subscription, Window, div, prelude::*, px, rgb,
 };
-use model::{Command, Effect, Session, TabId, TabStatus};
+use model::{Command, Effect, GroupId, Session, TabDrop, TabId, TabStatus};
 
+use crate::group_menu::GroupMenu;
 use crate::settings::Settings;
 use crate::store::{SessionStore, WindowKey, home_dir};
 use crate::terminal_session::{SessionEvent, TerminalSession};
 use crate::terminal_view::{TerminalView, TerminalViewEvent};
 use crate::title_bar::title_bar;
-use crate::{CloseTab, FocusSidebar, NewTab, sidebar, status_bar};
+use crate::{CloseTab, FocusSidebar, NewGroup, NewTab, ToggleGroupCollapse, sidebar, status_bar};
 
 /// A tab's running shell, or why it could not start.
 enum TabTerminal {
@@ -27,14 +28,38 @@ enum TabTerminal {
     Failed(String),
 }
 
+/// A row in the sidebar that keyboard navigation can visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarItem {
+    Group(GroupId),
+    Tab(TabId),
+}
+
+/// Where the item being dragged would land, shown as a line in the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DropHint {
+    Tab(TabDrop),
+    Group { before: Option<GroupId> },
+}
+
+/// "Create group" offered after dropping an ungrouped tab next to another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroupOffer {
+    pub target: TabId,
+    pub dropped: TabId,
+}
+
 pub struct Workspace {
-    key: WindowKey,
+    pub(crate) key: WindowKey,
     pub(crate) session: Session,
     terminals: HashMap<TabId, TabTerminal>,
     views: HashMap<TabId, (Entity<TerminalView>, Subscription)>,
     pub(crate) sidebar_focus: FocusHandle,
     /// Row highlighted by keyboard navigation in the sidebar.
-    pub(crate) sidebar_cursor: Option<TabId>,
+    pub(crate) sidebar_cursor: Option<SidebarItem>,
+    pub(crate) drop_hint: Option<DropHint>,
+    pub(crate) group_offer: Option<GroupOffer>,
+    pub(crate) group_menu: Option<GroupMenu>,
 }
 
 impl Workspace {
@@ -49,6 +74,9 @@ impl Workspace {
             views: HashMap::new(),
             sidebar_focus: cx.focus_handle(),
             sidebar_cursor: None,
+            drop_hint: None,
+            group_offer: None,
+            group_menu: None,
         };
         let tabs: Vec<(TabId, PathBuf)> = workspace
             .session
@@ -66,6 +94,7 @@ impl Workspace {
 
     /// Applies a model command and carries out its effects.
     pub(crate) fn apply(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_offer = None;
         let result =
             cx.update_global::<SessionStore, _>(|store, _| self.session.apply(command, &mut store.ids));
         let effects = match result {
@@ -88,6 +117,7 @@ impl Workspace {
                     return;
                 }
                 Effect::Persist => SessionStore::update(cx, self.key, &self.session),
+                Effect::GroupCreated(group) => self.open_group_menu(group, window, cx),
             }
         }
         self.sync_views(window, cx);
@@ -242,13 +272,13 @@ impl Workspace {
     }
 
     fn focus_sidebar(&mut self, _: &FocusSidebar, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_cursor = Some(self.session.layout.focused);
+        self.sidebar_cursor = Some(SidebarItem::Tab(self.session.layout.focused));
         self.sidebar_focus.focus(window, cx);
         cx.notify();
     }
 
     /// The focused tab's live folder (from the shell) or its saved one.
-    fn focused_cwd(&self, cx: &Context<Self>) -> Option<PathBuf> {
+    pub(crate) fn focused_cwd(&self, cx: &Context<Self>) -> Option<PathBuf> {
         let tab = self.session.focused_tab();
         self.terminal(tab.id)
             .and_then(|s| s.read(cx).cwd().cloned())
@@ -327,6 +357,10 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::focus_sidebar))
+            .on_action(cx.listener(|ws, _: &NewGroup, window, cx| ws.new_group(window, cx)))
+            .on_action(
+                cx.listener(|ws, _: &ToggleGroupCollapse, window, cx| ws.toggle_focused_group(window, cx)),
+            )
             .child(title_bar(title.into(), running))
             .child(
                 div()

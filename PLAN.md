@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M3 in progress** (M0–M2 done). Plan approved 2026-12-11.
+Status: **M3 implemented, waiting for your hand test and OK** (M0–M2 done). Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -229,11 +229,19 @@ Every milestone ends with: `cargo build`, `cargo clippy --all-targets -- -D warn
 - **Done when:** you can create 5 tabs, switch, close; quit and relaunch restores order, titles and cwd.
 
 ### M3 — Groups
-- [ ] Group create/rename/recolour/collapse/ungroup/close (with a confirmation if a tab is running); group header (chevron, chip, cwd, ⋯); collapsed badges (count, bell, error)
-- [ ] Group menu popover (rename field, 8 swatches, "New tabs open in" + native folder picker, new tab in group, collapse, ungroup, close)
-- [ ] Coloured 2 px tree line; ⌘T opens the new tab in the focused group's cwd; ⌘⇧[ collapses; → / ← expand and collapse
-- [ ] Drag and drop: reorder tabs, move a tab into or out of a group, reorder groups, drop on an ungrouped tab → "Create group"
-- Tests: all group reducers, contiguity after every move, the collapsed-group signal rollup.
+- [x] Group create/rename/recolour/collapse/ungroup/close (with a confirmation if a tab is running); group header (chevron, chip, cwd, ⋯); collapsed badges (count, bell, error)
+- [x] Group menu popover (rename field, 8 swatches, "New tabs open in" + native folder picker, new tab in group, collapse, ungroup, close). "Move group to new window" is shown disabled until M5.
+- [x] Coloured 2 px tree line; ⌘T opens the new tab in the focused group's cwd; ⌘⇧[ collapses; → / ← expand and collapse
+- [x] Drag and drop: reorder tabs, move a tab into or out of a group, reorder groups, drop on an ungrouped tab → "Create group"
+- [x] Reusable single-line text field (selection, IME, paste) for the rename field, the palette and tab rename later
+- [ ] Hand test by you (see "Done when")
+- Decisions made in M3 (tell me if you want them different):
+  - "New group" (footer or Shell menu) creates a group holding a new tab in the focused tab's folder, named "Group N" with the next unused colour, and opens its menu with the name selected.
+  - Drag a tab over a row: the top half inserts above, the bottom half below (a blue line shows where). Dropping on a group header adds the tab to the end of the group; on "Ungrouped" it becomes the first ungrouped tab; below the list it goes last.
+  - Dropping an ungrouped tab next to another ungrouped tab moves it and shows "Group these two tabs? [Create group]" under it, rather than interrupting the move.
+  - Closing a group that holds every tab of the window opens a fresh tab in the group's folder instead of closing the window.
+  - Clicking outside the group menu discards an unsaved rename; colour and folder changes apply immediately.
+- Tests: all group reducers, contiguity after every move, the collapsed-group signal rollup. **Added:** a 5,000-step random mix of tab and group commands, which found a real bug (regrouping the last tab of a group left an empty group), fixed with a regression test. 78 tests pass in total.
 - **Done when:** group operations and drag-and-drop work and survive a relaunch; a collapsed group shows the bell and error icons.
 
 ### M4 — Multi-tab view

@@ -4,8 +4,9 @@
 
 use std::path::PathBuf;
 
+use crate::groups::TabDrop;
 use crate::ids::{GroupId, IdGen, TabId};
-use crate::session::{Session, Tab, TabStatus};
+use crate::session::{GroupColor, Session, Tab, TabStatus};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -33,6 +34,45 @@ pub enum Command {
     },
     /// The tab's bell rang. Marks it as Bell unless it is focused.
     Bell(TabId),
+    /// Put existing tabs into a new group (default name and next free colour).
+    NewGroup {
+        tabs: Vec<TabId>,
+        cwd: PathBuf,
+    },
+    /// Create a group with one new tab in `cwd` and show it.
+    NewGroupWithTab {
+        cwd: PathBuf,
+    },
+    RenameGroup {
+        group: GroupId,
+        name: String,
+    },
+    RecolorGroup {
+        group: GroupId,
+        color: GroupColor,
+    },
+    /// Folder that new tabs in the group open in.
+    SetGroupCwd {
+        group: GroupId,
+        cwd: PathBuf,
+    },
+    SetGroupCollapsed {
+        group: GroupId,
+        collapsed: bool,
+    },
+    /// Dissolve the group; its tabs become the first ungrouped tabs.
+    Ungroup(GroupId),
+    /// Close every tab in the group.
+    CloseGroup(GroupId),
+    MoveTab {
+        tab: TabId,
+        to: TabDrop,
+    },
+    /// Move a group before another one (`None`: to the end of the groups).
+    MoveGroup {
+        group: GroupId,
+        before: Option<GroupId>,
+    },
 }
 
 /// Work the UI does after a command.
@@ -44,6 +84,8 @@ pub enum Effect {
     KillTab(TabId),
     /// The window's last tab was closed: close the window (the session is unchanged).
     CloseWindow,
+    /// A group was created (the UI opens its menu so it can be named).
+    GroupCreated(GroupId),
     /// Something worth saving changed.
     Persist,
 }
@@ -52,6 +94,7 @@ pub enum Effect {
 pub enum ModelError {
     UnknownTab(TabId),
     UnknownGroup(GroupId),
+    EmptyGroup,
 }
 
 impl std::fmt::Display for ModelError {
@@ -59,6 +102,7 @@ impl std::fmt::Display for ModelError {
         match self {
             Self::UnknownTab(id) => write!(f, "no tab {}", id.0),
             Self::UnknownGroup(id) => write!(f, "no group {}", id.0),
+            Self::EmptyGroup => write!(f, "a group needs at least one tab"),
         }
     }
 }
@@ -99,6 +143,28 @@ impl Session {
                 }
                 Vec::new()
             }
+            Command::NewGroup { tabs, cwd } => self.new_group(&tabs, cwd, ids)?,
+            Command::NewGroupWithTab { cwd } => self.new_group_with_tab(cwd, ids),
+            Command::RenameGroup { group, name } => {
+                self.group_mut(group)?.name = name.trim().to_owned();
+                vec![Effect::Persist]
+            }
+            Command::RecolorGroup { group, color } => {
+                self.group_mut(group)?.color = color;
+                vec![Effect::Persist]
+            }
+            Command::SetGroupCwd { group, cwd } => {
+                self.group_mut(group)?.cwd = cwd;
+                vec![Effect::Persist]
+            }
+            Command::SetGroupCollapsed { group, collapsed } => {
+                self.group_mut(group)?.collapsed = collapsed;
+                vec![Effect::Persist]
+            }
+            Command::Ungroup(group) => self.ungroup(group)?,
+            Command::CloseGroup(group) => self.close_group(group, ids)?,
+            Command::MoveTab { tab, to } => self.move_tab(tab, to)?,
+            Command::MoveGroup { group, before } => self.move_group(group, before)?,
         };
         debug_assert_eq!(self.check(), Ok(()), "invariant broken by a command");
         Ok(effects)
@@ -139,7 +205,7 @@ impl Session {
         Ok(vec![Effect::SpawnTab { tab: id, cwd }, Effect::Persist])
     }
 
-    fn close_tab(&mut self, id: TabId) -> Result<Vec<Effect>, ModelError> {
+    pub(crate) fn close_tab(&mut self, id: TabId) -> Result<Vec<Effect>, ModelError> {
         let index = self.tab_index(id).ok_or(ModelError::UnknownTab(id))?;
         if self.tabs.len() == 1 {
             return Ok(vec![Effect::CloseWindow]);
@@ -187,6 +253,11 @@ impl Session {
     }
 
     /// Puts `id` in the focused panel's slot and focuses it.
+    /// Shows `id` in the focused panel and focuses it.
+    pub(crate) fn show_in_focused_panel(&mut self, id: TabId) {
+        self.replace_focused(id);
+    }
+
     fn replace_focused(&mut self, id: TabId) {
         let slot = self
             .layout

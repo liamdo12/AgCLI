@@ -17,9 +17,12 @@ macro_rules! icons {
 icons![
     "bell",
     "check",
+    "chevron",
     "close",
     "error",
+    "folder",
     "folder-plus",
+    "more",
     "plus",
     "prompt",
     "search",
@@ -47,9 +50,12 @@ impl AssetSource for Assets {
 pub mod icon {
     pub const BELL: &str = "icons/bell.svg";
     pub const CHECK: &str = "icons/check.svg";
+    pub const CHEVRON: &str = "icons/chevron.svg";
     pub const CLOSE: &str = "icons/close.svg";
     pub const ERROR: &str = "icons/error.svg";
+    pub const FOLDER: &str = "icons/folder.svg";
     pub const FOLDER_PLUS: &str = "icons/folder-plus.svg";
+    pub const MORE: &str = "icons/more.svg";
     pub const PLUS: &str = "icons/plus.svg";
     pub const PROMPT: &str = "icons/prompt.svg";
     pub const SEARCH: &str = "icons/search.svg";
@@ -65,9 +71,12 @@ mod tests {
         for path in [
             icon::BELL,
             icon::CHECK,
+            icon::CHEVRON,
             icon::CLOSE,
             icon::ERROR,
+            icon::FOLDER,
             icon::FOLDER_PLUS,
+            icon::MORE,
             icon::PLUS,
             icon::PROMPT,
             icon::SEARCH,
