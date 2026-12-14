@@ -121,6 +121,9 @@ pub fn run(options: BenchOptions, cx: &mut App) {
         program: "/bin/sh".to_owned(),
         args: vec!["-c".to_owned(), shell_script(&options)],
     });
+    // Measure true idle: a blinking cursor would draw two frames a second. The bench runs
+    // on a throwaway data folder, so this never touches the user's settings.
+    let _ = crate::settings_watch::update(cx, |s| s.appearance.cursor_blink = false);
     crate::windows::open_workspace_window(bench_session(&options), Default::default(), cx);
     cx.activate(true);
     cx.spawn(async move |cx| {

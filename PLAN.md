@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 done, waiting for your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 in progress.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -752,6 +752,11 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - [ ] Launch-time stall (once, while the first window opens) is still not investigated. It is outside every benchmark. Carried to P3.
 - Tests: 12 new (theme: both palettes' contrast, overrides by name, hex parsing; appearance: built-in/system/custom palettes, custom theme files; updates: version order, defensive reply parsing, daily throttle; UI: ⌘, opens, search filters, Esc closes; switch/stepper/segmented apply at once and are saved; theme cards switch the palette and the preview shows; unbuilt pages say so and "Back to terminal" works). Totals: 194 passing.
 - Regression caught by the benchmark and fixed: snapshots read the shared palette once per cell (4-grid p99 1.07 → 1.75 ms). They now build a colour table once per frame (back to 1.16 ms).
+- **Result (`bench/results/2026-12-14-134058.json`, VM and Rider closed):** every budget passes. Frame p99 is 1.25 / 2.29 / 1.04 ms, worst stall 2.6–9.8 ms, 0% dropped, key-to-PTY 1.39 ms, key-to-pixel 15.1 ms, idle 0 frames. Headless: `cat` 0.78 s, `yes` 5.4 s, 4-grid snapshot p99 1.16 ms.
+- Bench fixes:
+  - The bench turns cursor blink off, because idle must draw nothing.
+  - The regression check now treats fewer idle frames as better, skips zero baselines, and leaves stall percentiles to the worst-stall budget.
+  - A run with a bad window-focus hand-off was discarded: keys reached the shell 1.3 s late, and the same scenario run alone gave 1.15 ms.
 - Checked by hand in the real app with computer use: General page, Appearance page with preview, switching to Light (whole window plus terminal ANSI colours), save toast, blinking cursor. Fixed from that check: the preview showed ligatures while they were off, and the Match macOS card showed only a sliver of its dark half.
 - **Done when (hand check):** changing font size or theme in Settings changes every open tab at once and survives a restart.
 

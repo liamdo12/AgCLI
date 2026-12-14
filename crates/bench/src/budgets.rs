@@ -125,7 +125,8 @@ pub const BUDGETS: &[Budget] = &[
 ];
 
 fn higher_is_better(metric: &str) -> bool {
-    metric.ends_with("_mb_s") || metric.ends_with("_fps") || metric == "fps"
+    // Idle should draw nothing, so fewer frames is better there.
+    metric != "app_idle_fps" && (metric.ends_with("_mb_s") || metric.ends_with("_fps") || metric == "fps")
 }
 
 /// Differences smaller than this are timer noise, never regressions.
@@ -154,7 +155,9 @@ fn compared(metric: &str) -> bool {
         || metric.contains("frame_interval")
         || metric.contains("dirty_rows")
         || metric.ends_with("_maximized")
-        || metric.contains("_spans_"))
+        || metric.contains("_spans_")
+        // Stall percentiles are timer-wakeup noise; the worst-stall budget covers stalls.
+        || metric.contains("stall_ms"))
 }
 
 /// Prints budgets and regressions; returns the number of failures.
@@ -192,7 +195,8 @@ pub fn report(metrics: &Metrics, previous: Option<&Metrics>) -> usize {
         let mut header = false;
         for (metric, &value) in metrics {
             let Some(&old) = prev.get(metric) else { continue };
-            if !compared(metric) {
+            // A zero baseline means that run measured nothing (e.g. no key reached the tab).
+            if !compared(metric) || old == 0.0 {
                 continue;
             }
             let worse = if higher_is_better(metric) {
@@ -234,5 +238,20 @@ mod tests {
         // throughput 200 → 170 MB/s fails (higher is better).
         let new = metrics(&[("a_p99_ms", 1.2), ("b_s", 2.5), ("parse_x_mb_s", 170.0)]);
         assert_eq!(report(&new, Some(&old)), 2);
+    }
+
+    #[test]
+    fn idle_frames_and_empty_baselines_are_not_regressions() {
+        let old = metrics(&[
+            ("app_idle_fps", 1.8),
+            ("app_x_key_to_paint_ms_p99", 0.0),
+            ("app_y_stall_ms_p50", 0.4),
+        ]);
+        let new = metrics(&[
+            ("app_idle_fps", 0.0),
+            ("app_x_key_to_paint_ms_p99", 6.0),
+            ("app_y_stall_ms_p50", 0.9),
+        ]);
+        assert_eq!(report(&new, Some(&old)), 0);
     }
 }
