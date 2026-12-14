@@ -65,6 +65,20 @@ from your shell's startup files touching those folders (for example a tool insta
 
 macOS shows bell notifications only for apps run from a bundle.
 
+## Releases
+
+Releases are published as [GitHub Releases](https://github.com/liamdo12/AgCLI/releases).
+To make one, bump `version` in `Cargo.toml`, commit and push `main`, then run:
+
+```sh
+scripts/release.sh            # builds the universal app, zips it, creates the v<version> release
+scripts/release.sh --dry-run  # builds and zips only
+```
+
+It refuses to run with uncommitted changes, off `main`, before `main` is pushed, or when the
+tag already exists. Signing follows `bundle-macos.sh`; without a Developer ID the release
+notes tell users how to open an app that is not notarised.
+
 ## Files and settings
 
 Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
@@ -94,7 +108,7 @@ crates/ui      GPUI views: workspace, sidebar, rail, panels, palette, menus, set
 crates/theme   design tokens
 assets/        fonts (SIL Open Font License 1.1), icons, keymap, shell integration
 packaging/     Info.plist template and app icon
-scripts/       dev-bundle.sh, bundle-macos.sh, make-icon.py
+scripts/       dev-bundle.sh, bundle-macos.sh, release.sh, signing.sh, make-icon.py
 ```
 
 ## License
