@@ -31,10 +31,24 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
 
+/// Runs of the quick benchmarks; each metric keeps its median, so one noisy run (a
+/// background app waking up) is not reported as a regression.
+const ROUNDS: usize = 3;
+
 pub fn run_all(fx: &Fixtures, out: &mut Metrics) {
-    parse_only(fx, out);
-    pty_throughput(fx, out);
-    yes_head(out);
+    let mut rounds: Vec<Metrics> = Vec::new();
+    for round in 1..=ROUNDS {
+        println!("round {round} of {ROUNDS}");
+        let mut m = Metrics::new();
+        parse_only(fx, &mut m);
+        pty_throughput(fx, &mut m);
+        yes_head(&mut m);
+        rounds.push(m);
+    }
+    for key in rounds[0].keys() {
+        let values: Vec<f64> = rounds.iter().filter_map(|m| m.get(key).copied()).collect();
+        out.insert(key.clone(), percentile(&values, 0.5));
+    }
     scrollback(fx, out);
 }
 
@@ -189,26 +203,34 @@ fn scrollback(fx: &Fixtures, out: &mut Metrics) {
     }
     std::thread::sleep(Duration::from_millis(300));
     out.insert("scrollback_1m_rss_mb".into(), rss_mb() - rss0);
-    let measure = |core: &TerminalCore| {
-        let mut s = Vec::new();
-        for _ in 0..300 {
-            let t = Instant::now();
-            let term = core.term().lock();
-            std::hint::black_box(GridSnapshot::capture(&term));
-            drop(term);
-            s.push(ms(t.elapsed()));
-        }
-        percentile(&s, 0.5)
+    let once = |core: &TerminalCore| {
+        let t = Instant::now();
+        let term = core.term().lock();
+        std::hint::black_box(GridSnapshot::capture(&term));
+        drop(term);
+        ms(t.elapsed())
     };
-    let full = measure(&core);
-    core.term().lock().scroll_display(Scroll::Top);
-    let top = measure(&core);
-    core.term().lock().scroll_display(Scroll::Bottom);
     // Same screen content (the file's first lines), almost no history.
-    let fresh_cmd = format!("head -n {} '{}'; sleep 3", ROWS + 5, fx.million.display());
+    let fresh_cmd = format!("head -n {} '{}'; sleep 5", ROWS + 5, fx.million.display());
     let (fresh_core, _rx) = spawn(&fresh_cmd, 1_000_000);
-    std::thread::sleep(Duration::from_millis(200));
-    let fresh = measure(&fresh_core);
+    std::thread::sleep(Duration::from_millis(300));
+    // Alternate between the tabs so a change in CPU clock affects both alike.
+    let (mut full_s, mut top_s, mut fresh_s) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..500 {
+        full_s.push(once(&core));
+        fresh_s.push(once(&fresh_core));
+    }
+    core.term().lock().scroll_display(Scroll::Top);
+    for _ in 0..500 {
+        top_s.push(once(&core));
+        fresh_s.push(once(&fresh_core));
+    }
+    core.term().lock().scroll_display(Scroll::Bottom);
+    let (full, top, fresh) = (
+        percentile(&full_s, 0.5),
+        percentile(&top_s, 0.5),
+        percentile(&fresh_s, 0.5),
+    );
     out.insert("snapshot_fresh_p50_ms".into(), fresh);
     out.insert("snapshot_1m_p50_ms".into(), full);
     out.insert("snapshot_1m_top_p50_ms".into(), top);

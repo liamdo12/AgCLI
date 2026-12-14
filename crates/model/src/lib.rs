@@ -15,6 +15,7 @@ mod ids;
 mod layout;
 mod persist;
 mod session;
+pub mod settings;
 mod window;
 
 pub use command::{Command, Effect, ModelError};

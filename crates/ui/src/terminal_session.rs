@@ -83,13 +83,16 @@ impl TerminalSession {
         settings: &Settings,
         integration_dir: Option<&std::path::Path>,
     ) -> std::io::Result<StartedShell> {
-        let mut shell = ShellSpec::login(settings.shell.as_deref());
+        let mut shell = ShellSpec::login(settings.general.shell.as_deref());
+        if !settings.general.login_shell {
+            shell.args.clear();
+        }
         let mut extra_env = std::collections::HashMap::new();
         let bench_shell = BENCH_SHELL.get();
         if let Some(bench) = bench_shell {
             shell = bench.clone();
         }
-        if settings.shell_integration
+        if settings.advanced.shell_integration
             && bench_shell.is_none()
             && let Some(dir) = integration_dir
             && let Some(injection) = term::integration::prepare(&shell, dir, &|k| std::env::var(k).ok())
@@ -97,11 +100,14 @@ impl TerminalSession {
             shell.args = injection.args;
             extra_env = injection.env;
         }
+        if settings.advanced.term != "xterm-256color" {
+            extra_env.insert("TERM".to_owned(), settings.advanced.term.clone());
+        }
         let options = SpawnOptions {
             shell,
             cwd: cwd.clone(),
             extra_env,
-            scrollback_lines: settings.scrollback_lines,
+            scrollback_lines: settings.advanced.scrollback.lines(),
             record_to: record_path(),
         };
         let (tx, events) = futures::channel::mpsc::unbounded();

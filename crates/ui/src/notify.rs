@@ -25,7 +25,8 @@ pub fn bell(window: WindowKey, tab: TabId, title: &str, detail: &str, cx: &mut A
         .try_global::<Settings>()
         .cloned()
         .unwrap_or_default()
-        .bell_notifications
+        .notifications
+        .bell_hidden
     {
         return;
     }

@@ -101,6 +101,7 @@ impl Workspace {
     ) -> Self {
         cx.on_release(move |_, cx| SessionStore::remove_window(cx, key))
             .detach();
+        crate::windows::register_workspace(cx.entity().downgrade(), cx);
         let mut workspace = Self {
             key,
             session,

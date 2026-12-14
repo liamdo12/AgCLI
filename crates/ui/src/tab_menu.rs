@@ -40,7 +40,10 @@ impl Workspace {
             (s.exit_code().is_none() && s.core().has_foreground_job())
                 .then(|| s.foreground_program().unwrap_or_else(|| "a program".to_owned()))
         });
-        let Some(program) = running else {
+        let confirm = cx
+            .try_global::<crate::settings::Settings>()
+            .is_none_or(|s| s.general.confirm_close_running);
+        let Some(program) = running.filter(|_| confirm) else {
             return self.close_tab_now(tab, window, cx);
         };
         let title = self.session.tab(tab).map(display_title).unwrap_or_default();

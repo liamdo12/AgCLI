@@ -160,34 +160,42 @@ impl TerminalView {
 
     /// Font metrics for the current settings, measured once per font change.
     pub(crate) fn metrics(&mut self, window: &mut Window, cx: &App) -> CellMetrics {
-        let settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
+        let fallback;
+        let settings = match cx.try_global::<Settings>() {
+            Some(s) => s,
+            None => {
+                fallback = Settings::default();
+                &fallback
+            }
+        };
         let scale = window.scale_factor();
+        let a = &settings.appearance;
         let key = (
-            settings.terminal_font_family.clone(),
-            settings.terminal_font_size.to_bits(),
-            settings.terminal_line_height.to_bits(),
+            a.font_family.clone(),
+            a.font_size.to_bits(),
+            settings.line_height().to_bits(),
             scale.to_bits(),
         );
         if let Some(metrics) = self.metrics.as_ref().filter(|m| m.key == key) {
             return metrics.clone();
         }
         let font = Font {
-            family: settings.terminal_font_family.clone().into(),
+            family: a.font_family.clone().into(),
             features: FontFeatures::disable_ligatures(),
             fallbacks: None,
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
         };
-        let font_size = px(settings.terminal_font_size);
+        let font_size = px(a.font_size);
         let text_system = window.text_system();
         let font_id = text_system.resolve_font(&font);
         let advance = text_system
             .advance(font_id, font_size, 'm')
             .map(|s| f32::from(s.width))
-            .unwrap_or(settings.terminal_font_size * 0.6);
+            .unwrap_or(a.font_size * 0.6);
         // Snap to whole device pixels so cell edges never fall between pixels.
         let cell_width = px((advance * scale).round().max(1.0) / scale);
-        let line_height = px((settings.terminal_line_height * scale).round().max(1.0) / scale);
+        let line_height = px((settings.line_height() * scale).round().max(1.0) / scale);
         let metrics = CellMetrics {
             font,
             font_size,
@@ -277,7 +285,14 @@ impl TerminalView {
             }
             return;
         }
-        let settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
+        let fallback;
+        let settings = match cx.try_global::<Settings>() {
+            Some(s) => s,
+            None => {
+                fallback = Settings::default();
+                &fallback
+            }
+        };
         let modifiers = keystroke.modifiers;
         // GPUI reports one `alt` flag; ask macOS which Option key is actually down.
         let (left, right) = if modifiers.alt {
@@ -285,7 +300,7 @@ impl TerminalView {
         } else {
             (false, false)
         };
-        let option_as_meta = settings.option_as_meta.applies(left, right);
+        let option_as_meta = settings.keyboard.option_as_meta.applies(left, right);
         // A held letter repeats like in other terminals, instead of opening the
         // macOS accent menu (the input system never sees the repeats).
         if event.is_held

@@ -53,7 +53,10 @@ fn main() {
     let previous = latest_result(&results_dir);
     let failures = budgets::report(&metrics, previous.as_ref().map(|(_, m)| m));
     if let Some((path, _)) = &previous {
-        println!("compared with {}", path.display());
+        println!(
+            "compared with the latest saved value of each metric (newest file: {})",
+            path.display()
+        );
     }
     if save {
         let path = results_dir.join(format!("{}.json", timestamp()));
@@ -92,7 +95,8 @@ fn timestamp() -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-/// The newest saved results, used as the baseline for the regression check.
+/// The baseline for the regression check: for each metric, its value in the newest saved
+/// run that measured it (headless and app runs can be saved separately).
 fn latest_result(dir: &Path) -> Option<(PathBuf, Metrics)> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -100,9 +104,18 @@ fn latest_result(dir: &Path) -> Option<(PathBuf, Metrics)> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    let path = files.pop()?;
-    let metrics = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-    Some((path, metrics))
+    let newest = files.last()?.clone();
+    let mut baseline = Metrics::new();
+    for path in files.iter().rev() {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(metrics) = serde_json::from_slice::<Metrics>(&bytes) else {
+            continue;
+        };
+        for (key, value) in metrics {
+            baseline.entry(key).or_insert(value);
+        }
+    }
+    Some((newest, baseline))
 }
 
 /// Builds the release app and runs each in-app scenario; each one opens a window,

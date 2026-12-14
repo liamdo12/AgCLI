@@ -76,7 +76,7 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
         )
         .when_some(
             cx.try_global::<crate::settings::SettingsProblem>()
-                .and_then(|p| p.0.clone()),
+                .and_then(|p| p.0.as_ref().map(|p| p.message.clone())),
             |bar, problem| {
                 bar.child(
                     div()

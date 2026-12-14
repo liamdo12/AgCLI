@@ -1,0 +1,577 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "File format version; written by the app.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "default": 0
+    },
+    "general": {
+      "$ref": "#/$defs/General",
+      "default": {
+        "shell": null,
+        "loginShell": true,
+        "newTabFolder": "groupFolder",
+        "onLaunch": "restore",
+        "confirmCloseRunning": true,
+        "checkForUpdates": true
+      }
+    },
+    "appearance": {
+      "$ref": "#/$defs/Appearance",
+      "default": {
+        "theme": "dark",
+        "fontFamily": "JetBrains Mono",
+        "fontSize": 13.0,
+        "lineSpacing": 1.5,
+        "ligatures": false,
+        "cursorShape": "block",
+        "cursorBlink": true
+      }
+    },
+    "tabs": {
+      "$ref": "#/$defs/Tabs",
+      "default": {
+        "position": "vertical",
+        "hoverPreview": true,
+        "previewShowsOutput": true,
+        "previewDelay": "halfSecond",
+        "maxOnScreen": 4,
+        "newTabPlacement": "endOfGroup",
+        "statusIcons": true,
+        "sidebarWidth": 280.0,
+        "startCollapsed": false,
+        "groupPresets": []
+      }
+    },
+    "keyboard": {
+      "$ref": "#/$defs/Keyboard",
+      "default": {
+        "optionAsMeta": "none",
+        "secureKeyboardEntry": false
+      }
+    },
+    "notifications": {
+      "$ref": "#/$defs/Notifications",
+      "default": {
+        "bellHidden": true,
+        "bounceDock": true,
+        "longCommand": true,
+        "longCommandSeconds": 30,
+        "collapsedGroupAttention": true
+      }
+    },
+    "claude": {
+      "$ref": "#/$defs/Claude",
+      "default": {
+        "panelPosition": "right",
+        "panelAutoOpen": false,
+        "sections": [
+          {
+            "id": "context",
+            "visible": true
+          },
+          {
+            "id": "timeline",
+            "visible": true
+          },
+          {
+            "id": "usage",
+            "visible": true
+          },
+          {
+            "id": "tools",
+            "visible": true
+          },
+          {
+            "id": "skillsMcp",
+            "visible": true
+          },
+          {
+            "id": "subagents",
+            "visible": true
+          }
+        ],
+        "thinking": "summary",
+        "showToolIo": true,
+        "contextWarnPercent": 80,
+        "usageWarnPercent": 80,
+        "notifyWhenNeeded": true,
+        "contextBadge": true,
+        "statusBarItem": true,
+        "themeSync": false
+      }
+    },
+    "advanced": {
+      "$ref": "#/$defs/Advanced",
+      "default": {
+        "scrollback": "10k",
+        "memoryCapMb": 256,
+        "term": "xterm-256color",
+        "shellIntegration": true,
+        "diagnostics": false
+      }
+    }
+  },
+  "$defs": {
+    "General": {
+      "type": "object",
+      "properties": {
+        "shell": {
+          "description": "Shell program; empty or absent uses `$SHELL`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "loginShell": {
+          "description": "Start the shell as a login shell (`-l`), so PATH matches Terminal.app.",
+          "type": "boolean",
+          "default": true
+        },
+        "newTabFolder": {
+          "$ref": "#/$defs/NewTabFolder",
+          "default": "groupFolder"
+        },
+        "onLaunch": {
+          "$ref": "#/$defs/OnLaunch",
+          "default": "restore"
+        },
+        "confirmCloseRunning": {
+          "description": "Ask before closing a tab that is running a program.",
+          "type": "boolean",
+          "default": true
+        },
+        "checkForUpdates": {
+          "description": "Look for a newer release on GitHub at most once a day.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "NewTabFolder": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "home"
+          ]
+        },
+        {
+          "description": "The group's folder, else the focused tab's folder.",
+          "type": "string",
+          "const": "groupFolder"
+        },
+        {
+          "description": "The focused tab's current folder.",
+          "type": "string",
+          "const": "currentFolder"
+        }
+      ]
+    },
+    "OnLaunch": {
+      "type": "string",
+      "enum": [
+        "restore",
+        "newTab"
+      ]
+    },
+    "Appearance": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "description": "`dark`, `light`, `system` (match macOS), or `custom:<name>` for a file in `themes/`.",
+          "type": "string",
+          "default": "dark"
+        },
+        "fontFamily": {
+          "type": "string",
+          "default": "JetBrains Mono"
+        },
+        "fontSize": {
+          "type": "number",
+          "format": "float",
+          "default": 13.0
+        },
+        "lineSpacing": {
+          "description": "Line height as a multiple of the font size.",
+          "type": "number",
+          "format": "float",
+          "default": 1.5
+        },
+        "ligatures": {
+          "type": "boolean",
+          "default": false
+        },
+        "cursorShape": {
+          "$ref": "#/$defs/CursorShape",
+          "default": "block"
+        },
+        "cursorBlink": {
+          "description": "Blinks unless macOS Reduce Motion is on.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "CursorShape": {
+      "type": "string",
+      "enum": [
+        "block",
+        "bar",
+        "underline"
+      ]
+    },
+    "Tabs": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/TabPosition",
+          "default": "vertical"
+        },
+        "hoverPreview": {
+          "type": "boolean",
+          "default": true
+        },
+        "previewShowsOutput": {
+          "description": "Show the last lines of output in the hover card (off for screen sharing).",
+          "type": "boolean",
+          "default": true
+        },
+        "previewDelay": {
+          "$ref": "#/$defs/PreviewDelay",
+          "default": "halfSecond"
+        },
+        "maxOnScreen": {
+          "description": "Most tabs on screen at once (1–4).",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 4
+        },
+        "newTabPlacement": {
+          "$ref": "#/$defs/NewTabPlacement",
+          "default": "endOfGroup"
+        },
+        "statusIcons": {
+          "type": "boolean",
+          "default": true
+        },
+        "sidebarWidth": {
+          "type": "number",
+          "format": "float",
+          "default": 280.0
+        },
+        "startCollapsed": {
+          "type": "boolean",
+          "default": false
+        },
+        "groupPresets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupPreset"
+          },
+          "default": []
+        }
+      }
+    },
+    "TabPosition": {
+      "type": "string",
+      "enum": [
+        "vertical",
+        "horizontal"
+      ]
+    },
+    "PreviewDelay": {
+      "type": "string",
+      "enum": [
+        "instant",
+        "halfSecond",
+        "oneSecond"
+      ]
+    },
+    "NewTabPlacement": {
+      "oneOf": [
+        {
+          "description": "After the last tab of the focused tab's group.",
+          "type": "string",
+          "const": "endOfGroup"
+        },
+        {
+          "description": "Right after the focused tab.",
+          "type": "string",
+          "const": "afterFocused"
+        }
+      ]
+    },
+    "GroupPreset": {
+      "description": "A named group template offered by \"New group\".",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "$ref": "#/$defs/GroupColor"
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "color"
+      ]
+    },
+    "GroupColor": {
+      "type": "string",
+      "enum": [
+        "blue",
+        "cyan",
+        "green",
+        "orange",
+        "red",
+        "pink",
+        "purple",
+        "grey"
+      ]
+    },
+    "Keyboard": {
+      "type": "object",
+      "properties": {
+        "optionAsMeta": {
+          "$ref": "#/$defs/OptionAsMeta",
+          "default": "none"
+        },
+        "secureKeyboardEntry": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "OptionAsMeta": {
+      "description": "Which Option key(s) send Meta (`ESC` prefix) instead of composing characters.",
+      "type": "string",
+      "enum": [
+        "none",
+        "left",
+        "right",
+        "both"
+      ]
+    },
+    "Notifications": {
+      "type": "object",
+      "properties": {
+        "bellHidden": {
+          "description": "Notify when a tab that is not on screen rings the bell.",
+          "type": "boolean",
+          "default": true
+        },
+        "bounceDock": {
+          "type": "boolean",
+          "default": true
+        },
+        "longCommand": {
+          "description": "Notify when a long command finishes in a tab that is not on screen.",
+          "type": "boolean",
+          "default": true
+        },
+        "longCommandSeconds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 30
+        },
+        "collapsedGroupAttention": {
+          "description": "Show bell/error marks on collapsed groups.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "Claude": {
+      "type": "object",
+      "properties": {
+        "panelPosition": {
+          "$ref": "#/$defs/PanelPosition",
+          "default": "right"
+        },
+        "panelAutoOpen": {
+          "type": "boolean",
+          "default": false
+        },
+        "sections": {
+          "description": "Panel sections in display order, each shown or hidden.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PanelSection"
+          },
+          "default": [
+            {
+              "id": "context",
+              "visible": true
+            },
+            {
+              "id": "timeline",
+              "visible": true
+            },
+            {
+              "id": "usage",
+              "visible": true
+            },
+            {
+              "id": "tools",
+              "visible": true
+            },
+            {
+              "id": "skillsMcp",
+              "visible": true
+            },
+            {
+              "id": "subagents",
+              "visible": true
+            }
+          ]
+        },
+        "thinking": {
+          "$ref": "#/$defs/ThinkingDisplay",
+          "default": "summary"
+        },
+        "showToolIo": {
+          "type": "boolean",
+          "default": true
+        },
+        "contextWarnPercent": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 80
+        },
+        "usageWarnPercent": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 80
+        },
+        "notifyWhenNeeded": {
+          "type": "boolean",
+          "default": true
+        },
+        "contextBadge": {
+          "type": "boolean",
+          "default": true
+        },
+        "statusBarItem": {
+          "type": "boolean",
+          "default": true
+        },
+        "themeSync": {
+          "description": "Rewrite Claude Code's theme when ours changes.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "PanelPosition": {
+      "type": "string",
+      "enum": [
+        "right",
+        "bottom",
+        "off"
+      ]
+    },
+    "PanelSection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PanelSectionId"
+        },
+        "visible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "visible"
+      ]
+    },
+    "PanelSectionId": {
+      "type": "string",
+      "enum": [
+        "context",
+        "timeline",
+        "usage",
+        "tools",
+        "skillsMcp",
+        "subagents"
+      ]
+    },
+    "ThinkingDisplay": {
+      "type": "string",
+      "enum": [
+        "off",
+        "summary",
+        "full"
+      ]
+    },
+    "Advanced": {
+      "type": "object",
+      "properties": {
+        "scrollback": {
+          "$ref": "#/$defs/Scrollback",
+          "default": "10k"
+        },
+        "memoryCapMb": {
+          "description": "Memory each tab's history may use before older lines move to disk.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 256
+        },
+        "term": {
+          "description": "`TERM` given to programs.",
+          "type": "string",
+          "default": "xterm-256color"
+        },
+        "shellIntegration": {
+          "type": "boolean",
+          "default": true
+        },
+        "diagnostics": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "Scrollback": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "1k",
+            "10k",
+            "50k",
+            "100k"
+          ]
+        },
+        {
+          "description": "Unlimited: older lines are compressed to disk past the memory cap.",
+          "type": "string",
+          "const": "unlimited"
+        }
+      ]
+    }
+  }
+}

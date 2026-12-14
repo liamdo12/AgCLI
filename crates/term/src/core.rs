@@ -34,6 +34,9 @@ use crate::spawn::{SpawnOptions, base_env};
 /// The grid type the UI locks to render and select.
 pub type TerminalTerm = Term<EventProxy>;
 
+/// Serialises PTY spawns (see [`TerminalCore::spawn`]).
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
 /// Grid size in cells plus the cell size in pixels (reported to the PTY).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TermSize {
@@ -194,7 +197,13 @@ impl TerminalCore {
             drain_on_exit: true,
             env,
         };
-        let pty = tty::new(&pty_options, size.window_size(), 0)?;
+        // One spawn at a time: on macOS, std creates the pipe it uses to detect a failed
+        // exec without close-on-exec set atomically, so a shell forked at the same moment
+        // by another thread can inherit it and keep it open, making this spawn wait forever.
+        let pty = {
+            let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            tty::new(&pty_options, size.window_size(), 0)?
+        };
         let shell_pid = pty.child().id();
         let master_fd = pty.file().as_raw_fd();
         // alacritty_terminal makes the master non-blocking for its own poll loop; our

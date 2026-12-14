@@ -24,10 +24,9 @@ fn open(cx: &mut TestAppContext, tabs: usize) -> (Harness, Entity<Workspace>, &m
     let data = dir.path().to_path_buf();
     let cwd = std::env::temp_dir();
     let session = cx.update(|cx| {
-        cx.set_global(Settings {
-            shell: Some("/bin/sh".into()),
-            ..Settings::default()
-        });
+        let mut settings = model::settings::Settings::new();
+        settings.general.shell = Some("/bin/sh".into());
+        cx.set_global(Settings(settings));
         let (mut store, _) = SessionStore::load(data, cwd.clone());
         let mut session = Session::new(&mut store.ids, cwd.clone());
         for _ in 1..tabs {
@@ -357,14 +356,14 @@ fn option_number_jumps_to_tabs_while_the_terminal_has_focus(cx: &mut TestAppCont
 #[gpui::test]
 fn font_size_shortcuts(cx: &mut TestAppContext) {
     let (_h, _ws, cx) = open(cx, 1);
-    let size = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().terminal_font_size);
+    let size = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().appearance.font_size);
     let start = size(cx);
     cx.simulate_keystrokes("cmd-= cmd-=");
     assert_eq!(size(cx), start + 2.0);
     cx.simulate_keystrokes("cmd--");
     assert_eq!(size(cx), start + 1.0);
     cx.simulate_keystrokes("cmd-0");
-    assert_eq!(size(cx), Settings::default().terminal_font_size);
+    assert_eq!(size(cx), model::settings::Settings::new().appearance.font_size);
 }
 
 #[gpui::test]
@@ -455,33 +454,85 @@ fn status_follows_commands_without_shell_integration(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn bad_settings_keep_the_last_good_ones_and_report_the_problem(cx: &mut TestAppContext) {
+fn bad_settings_keep_the_last_good_ones_and_block_saving(cx: &mut TestAppContext) {
     let (_h, _ws, cx) = open(cx, 1);
-    let good = Settings::parse(r#"{ "font_size": 15, "line_height": 23, "scrollback_lines": 500 }"#);
-    cx.update(|_, cx| crate::settings_watch::apply(good, cx));
-    let font = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().terminal_font_size);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{ "version": 2, "appearance": { "fontSize": 15 }, "future": { "x": 1 } }"#,
+    )
+    .unwrap();
+    cx.update(|_, cx| crate::settings_watch::init(dir.path(), cx));
+    let font = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().appearance.font_size);
     assert_eq!(font(cx), 15.0);
 
-    cx.update(|_, cx| {
-        crate::settings_watch::apply(Settings::parse(r#"{ "font_size": 15, "colour": 1 }"#), cx)
-    });
+    let broken = "{\n  \"version\": 2,\n  \"appearance\": { \"fontSize\": 15,, }\n}";
+    std::fs::write(&path, broken).unwrap();
+    cx.update(|_, cx| crate::settings_watch::reload(&path, cx));
     assert_eq!(font(cx), 15.0, "the last good settings stay in effect");
-    let problem = cx.update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.clone());
-    assert!(
-        problem.is_some_and(|p| p.contains("colour")),
-        "the typo is reported"
-    );
+    let problem = cx
+        .update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.clone())
+        .unwrap();
+    assert!(problem.blocking);
+    assert!(problem.message.contains("line 3"), "{}", problem.message);
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("settings-problem").is_some(),
         "the status bar shows the problem"
     );
-
-    cx.update(|_, cx| crate::settings_watch::apply(Settings::parse("{}"), cx));
-    assert!(
-        cx.update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.is_none()),
-        "fixing the file clears it"
+    let saved = cx.update(|_, cx| crate::settings_watch::update(cx, |s| s.appearance.font_size = 18.0));
+    assert!(saved.is_err(), "nothing is saved while the file is broken");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        broken,
+        "the broken file is untouched"
     );
+
+    std::fs::write(
+        &path,
+        r#"{ "version": 2, "appearance": { "fontSize": 16 }, "future": { "x": 1 } }"#,
+    )
+    .unwrap();
+    cx.update(|_, cx| crate::settings_watch::reload(&path, cx));
+    assert_eq!(font(cx), 16.0);
+    let problem = cx
+        .update(|_, cx| cx.global::<crate::settings::SettingsProblem>().0.clone())
+        .unwrap();
+    assert!(!problem.blocking, "only the unknown key is mentioned");
+
+    let applied = cx.update(|_, cx| crate::settings_watch::update(cx, |s| s.appearance.font_size = 17.0));
+    assert_eq!(applied, Ok(1), "applied to the one open tab");
+    assert_eq!(font(cx), 17.0, "applied at once");
+    assert!(
+        wait_for(cx, |_| std::fs::read_to_string(&path).unwrap().contains("17.0")),
+        "then saved"
+    );
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        written["future"]["x"], 1,
+        "keys from a newer version survive the write"
+    );
+}
+
+#[gpui::test]
+fn version_one_settings_are_migrated_with_a_backup(cx: &mut TestAppContext) {
+    let (_h, _ws, cx) = open(cx, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let v1 = r#"{ "font_family": "JetBrains Mono", "font_size": 14.0, "line_height": 21.0, "option_as_meta": "both" }"#;
+    std::fs::write(&path, v1).unwrap();
+    cx.update(|_, cx| crate::settings_watch::init(dir.path(), cx));
+    let s = cx.update(|_, cx| cx.global::<Settings>().0.clone());
+    assert_eq!(s.appearance.font_size, 14.0);
+    assert_eq!(s.line_height(), 21.0);
+    assert_eq!(s.keyboard.option_as_meta, model::settings::OptionAsMeta::Both);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("settings.json.v1.bak")).unwrap(),
+        v1
+    );
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["version"], 2);
 }
 
 #[gpui::test]

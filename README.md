@@ -102,11 +102,16 @@ notes tell users how to open an app that is not notarised.
 
 Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
 
-- `settings.json`: created with every default on first launch; ⌘, opens it, and saving
-  applies it immediately. Keys: `font_family`, `font_size`, `line_height`, `theme`
-  (`"dark"`), `shell` (`null` uses `$SHELL`), `option_as_meta` (`"none"`, `"left"`,
-  `"right"`, `"both"`), `bell_notifications`, `shell_integration`, `scrollback_lines`.
-  A mistake keeps the previous settings and shows the problem in the status bar.
+- `settings.json`: created with every default on first launch. ⌘, opens it, and saving
+  applies it at once. It has a section per Settings page:
+  `{ "version": 2, "general": {…}, "appearance": {…}, "tabs": {…}, "keyboard": {…},
+  "notifications": {…}, "claude": {…}, "advanced": {…} }`. Every key, its type and its
+  allowed values are in `assets/settings.schema.json`.
+  - A mistake keeps the previous settings and shows the problem with its line number in
+    the status bar. The app never writes over a broken file.
+  - Keys it doesn't know are kept.
+  - Files from the first version are upgraded once, with the original saved as
+    `settings.json.v1.bak`.
 - `keymap.json` (optional): same format as `assets/keymap.json`; entries replace the
   default for that keystroke and context, and `null` removes one.
 - `session.json`: windows, groups, tabs, layout. Written atomically; the previous version
@@ -114,7 +119,7 @@ Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
 - `shell-integration/`: scripts for zsh, bash and fish that report prompts, exit codes
   and the current folder. They are injected when a tab starts (zsh through `ZDOTDIR`,
   bash through `--rcfile`, fish through `XDG_DATA_DIRS`); your own dotfiles are read as
-  usual and never edited. Set `"shell_integration": false` to turn this off.
+  usual and never edited. Set `"advanced": { "shellIntegration": false }` to turn this off.
 
 ## Layout
 

@@ -7,7 +7,7 @@ use crate::ids::{GroupId, IdGen, TabId};
 /// At most this many tabs are on screen at once.
 pub const MAX_SHOWN: usize = 4;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupColor {
     #[default]

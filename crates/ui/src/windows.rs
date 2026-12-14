@@ -56,11 +56,28 @@ pub fn open_workspace_window(
 
 /// Every open workspace, front-most window first.
 pub fn workspaces(cx: &mut App) -> Vec<Entity<Workspace>> {
-    cx.windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Workspace>())
-        .filter_map(|w| w.update(cx, |_, _, cx| cx.entity()).ok())
-        .collect()
+    let Some(open) = cx.try_global::<OpenWorkspaces>() else {
+        return Vec::new();
+    };
+    open.0.iter().filter_map(|w| w.upgrade()).collect()
+}
+
+/// Every workspace that exists, registered when it is created. Unlike walking the
+/// windows, this also finds the workspace whose window is being updated right now.
+#[derive(Default)]
+pub struct OpenWorkspaces(Vec<gpui::WeakEntity<Workspace>>);
+
+impl gpui::Global for OpenWorkspaces {}
+
+/// Called by [`Workspace`] when it is created.
+pub(crate) fn register_workspace(workspace: gpui::WeakEntity<Workspace>, cx: &mut App) {
+    let mut open = cx
+        .try_global::<OpenWorkspaces>()
+        .map(|o| o.0.clone())
+        .unwrap_or_default();
+    open.retain(|w| w.upgrade().is_some());
+    open.push(workspace);
+    cx.set_global(OpenWorkspaces(open));
 }
 
 /// ⌘Q: quits at once, or asks first if any tab is running a program.

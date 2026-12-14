@@ -89,6 +89,26 @@ impl Probe {
     }
 }
 
+impl Probe {
+    fn begin(&mut self, now: Instant) {
+        let new_frame = self
+            .last_end
+            .is_none_or(|end| now.duration_since(end) > FRAME_GAP);
+        if new_frame {
+            self.close_frame(now);
+            self.frame_start = Some(now);
+            self.frame_work = Duration::ZERO;
+            self.frame_dirty = 0;
+        }
+    }
+
+    fn end(&mut self, start: Instant, now: Instant, dirty_rows: u32) {
+        self.frame_work += now.duration_since(start);
+        self.frame_dirty += dirty_rows;
+        self.last_end = Some(now);
+    }
+}
+
 fn probe() -> std::sync::MutexGuard<'static, Probe> {
     PROBE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -99,25 +119,14 @@ pub fn panel_begin() -> Option<Instant> {
         return None;
     }
     let now = Instant::now();
-    let mut p = probe();
-    let new_frame = p.last_end.is_none_or(|end| now.duration_since(end) > FRAME_GAP);
-    if new_frame {
-        p.close_frame(now);
-        p.frame_start = Some(now);
-        p.frame_work = Duration::ZERO;
-        p.frame_dirty = 0;
-    }
+    probe().begin(now);
     Some(now)
 }
 
 /// Marks the end of the work started by [`panel_begin`].
 pub fn panel_end(start: Option<Instant>, dirty_rows: u32) {
     let Some(start) = start else { return };
-    let now = Instant::now();
-    let mut p = probe();
-    p.frame_work += now.duration_since(start);
-    p.frame_dirty += dirty_rows;
-    p.last_end = Some(now);
+    probe().end(start, Instant::now(), dirty_rows);
 }
 
 pub fn record_stall(late_ms: f64) {
@@ -379,23 +388,22 @@ mod tests {
 
     #[test]
     fn paints_close_together_form_one_frame() {
-        set_enabled(true);
-        let _ = take_samples();
-        // Two panels in one frame, then a second frame after a gap.
-        let a = panel_begin();
-        panel_end(a, 3);
-        let b = panel_begin();
-        panel_end(b, 2);
-        std::thread::sleep(Duration::from_millis(5));
-        let c = panel_begin();
-        panel_end(c, 1);
-        std::thread::sleep(Duration::from_millis(5));
-        let d = panel_begin();
-        panel_end(d, 0);
-        let s = take_samples();
-        set_enabled(false);
+        // A local probe with explicit times: other tests paint through the global one.
+        let mut p = Probe::new();
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        // Frame 1: two panels back to back. Frame 2 starts 5 ms later. A third paint
+        // closes frame 2 so it is counted.
+        p.begin(ms(0));
+        p.end(ms(0), ms(1), 3);
+        p.begin(ms(1));
+        p.end(ms(1), ms(2), 2);
+        p.begin(ms(7));
+        p.end(ms(7), ms(8), 1);
+        p.begin(ms(14));
+        let s = p.samples;
         assert_eq!(s.dirty_rows, vec![5, 1]);
-        assert_eq!(s.frame_work_ms.len(), 2);
-        assert!(s.frame_interval_ms[0] >= 4.0);
+        assert_eq!(s.frame_work_ms, vec![2.0, 1.0]);
+        assert_eq!(s.frame_interval_ms, vec![7.0, 7.0]);
     }
 }
