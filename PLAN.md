@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 done, waiting for your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 in progress.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -799,6 +799,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - UI tests saved `keymap.json` into the real data folder, because `data_dir()` ignored the test temp folder. In tests it now always returns a per-process temp folder. The one stray file (`[]`) was removed from your data folder; nothing else there was touched.
   - The nested scroll area around the shortcut list was removed.
 - Tests: 12 new (model: placement after a tab, max-shown trimming and clamping; keymap: labels/display, reserved keys, rebind/conflict/reset, user file round trip; notify: headlines; UI: thumbnails trim the layout, presets offered for new groups, recording refuses plain and taken keys, doesn't run the shortcut, saves and works at once, Reset; diagnostics switch). Totals: 206 passing (3 full runs clean).
+- **Result (`bench/results/2026-12-14-140240.json`):** every budget passes with no regressions. Frame p99 is 1.24 / 2.33 / 1.05 ms, worst stall 2.4–9.7 ms, dropped frames 0–0.1%, key-to-PTY 1.38 ms, key-to-pixel 15.6 ms. Idle couldn't get the window in front (macOS kept focus with the app in use). Run separately, still inactive, it drew 0 frames; an inactive window draws whenever something changes, at up to 30 fps, so this still shows nothing asked to be drawn.
 - **Done when (hand check):** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
 
 #### P4: D1 + D2, count badges and hover previews (sidebar + rail)
