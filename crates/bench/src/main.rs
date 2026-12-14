@@ -45,13 +45,14 @@ fn main() {
     if matches!(mode, "headless" | "all") {
         headless::run_all(&fx, &mut metrics);
     }
+    let mut skipped = 0;
     if matches!(mode, "app" | "all") {
-        run_app(&fx, seconds, &mut metrics);
+        skipped = run_app(&fx, seconds, &mut metrics);
     }
 
     let results_dir = repo_root().join("bench/results");
     let previous = latest_result(&results_dir);
-    let failures = budgets::report(&metrics, previous.as_ref().map(|(_, m)| m));
+    let failures = budgets::report(&metrics, previous.as_ref().map(|(_, m)| m)) + skipped;
     if let Some((path, _)) = &previous {
         println!(
             "compared with the latest saved value of each metric (newest file: {})",
@@ -120,7 +121,8 @@ fn latest_result(dir: &Path) -> Option<(PathBuf, Metrics)> {
 
 /// Builds the release app and runs each in-app scenario; each one opens a window,
 /// measures for `seconds`, writes a report and quits.
-fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) {
+/// Returns how many scenarios could not be measured (they count as failures).
+fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) -> usize {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
         .args(["build", "--release", "-p", "app", "--manifest-path"])
@@ -151,12 +153,45 @@ fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) {
         ),
         ("idle", vec!["--bench".into(), "idle".into()]),
     ];
+    let mut skipped = 0;
     for (name, args) in runs {
+        let Some(json) = run_scenario(&exe, name, &args, fx, seconds) else {
+            skipped += 1;
+            continue;
+        };
+        flatten(&format!("app_{name}"), &json, out);
+        // Key-to-pixel: the paint finished, plus one refresh until the frame is on screen.
+        if let (Some(paint), Some(refresh)) = (
+            out.get(&format!("app_{name}_key_to_paint_ms_p99")).copied(),
+            out.get("app_stream4_frame_interval_ms_p50").copied(),
+        ) && json["key_to_paint_ms"]["n"].as_u64().unwrap_or(0) > 0
+        {
+            out.insert(format!("app_{name}_key_to_pixel_ms_p99"), paint + refresh);
+        }
+        let frames = json["frames"].as_f64().unwrap_or(0.0);
+        let dropped = json["dropped_frames"].as_f64().unwrap_or(0.0);
+        if frames > 0.0 {
+            out.insert(format!("app_{name}_dropped_ratio"), dropped / frames);
+        }
+    }
+    skipped
+}
+
+/// Runs one app scenario and returns its report. A run whose window never came to the
+/// front is repeated once; if it still isn't in front, its numbers are not used.
+fn run_scenario(
+    exe: &Path,
+    name: &str,
+    args: &[String],
+    fx: &fixtures::Fixtures,
+    seconds: u64,
+) -> Option<serde_json::Value> {
+    for attempt in 1..=2 {
         println!("app scenario {name} ({seconds}s, the window comes to the front)…");
         let report = fx.dir.join(format!("report-{name}.json"));
         let _ = std::fs::remove_file(&report);
-        let mut child = Command::new(&exe)
-            .args(&args)
+        let mut child = Command::new(exe)
+            .args(args)
             .arg("--fixtures")
             .arg(&fx.dir)
             .arg("--out")
@@ -176,24 +211,19 @@ fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) {
         }
         let Ok(bytes) = std::fs::read(&report) else {
             eprintln!("  {name}: no report");
-            continue;
+            return None;
         };
         let json: serde_json::Value = serde_json::from_slice(&bytes).expect("report json");
-        flatten(&format!("app_{name}"), &json, out);
-        // Key-to-pixel: the paint finished, plus one refresh until the frame is on screen.
-        if let (Some(paint), Some(refresh)) = (
-            out.get(&format!("app_{name}_key_to_paint_ms_p99")).copied(),
-            out.get("app_stream4_frame_interval_ms_p50").copied(),
-        ) && json["key_to_paint_ms"]["n"].as_u64().unwrap_or(0) > 0
-        {
-            out.insert(format!("app_{name}_key_to_pixel_ms_p99"), paint + refresh);
+        if json["window_active"].as_bool() == Some(false) {
+            eprintln!(
+                "  {name}: the window was not in front (attempt {attempt}); macOS keeps focus with the app you are using"
+            );
+            continue;
         }
-        let frames = json["frames"].as_f64().unwrap_or(0.0);
-        let dropped = json["dropped_frames"].as_f64().unwrap_or(0.0);
-        if frames > 0.0 {
-            out.insert(format!("app_{name}_dropped_ratio"), dropped / frames);
-        }
+        return Some(json);
     }
+    eprintln!("  {name}: skipped, the window never came to the front");
+    None
 }
 
 /// Flattens numbers in a report into `prefix_key_subkey` metrics.

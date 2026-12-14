@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 done, waiting for your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 in progress.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -718,6 +718,17 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - PTY spawns are serialised. On macOS a concurrent fork could inherit `Command::spawn`'s exec-error pipe and hang the spawn forever; it showed up as stuck parallel tests.
   - The terminal view borrows the settings instead of cloning them every frame.
 - Tests: 26 new (defaults, round-trip, ranges, presets, migration of your real v1 file shape, unknown keys kept, syntax/type/range errors with line numbers, merge order, atomic write, newer-version read-only, broken file untouched, schema up to date, descriptors complete; UI: broken file keeps last good and blocks saving, update applies and saves while keeping unknown keys, v1 migrated with a backup).
+- **Result (`bench/results/2026-12-14-111954.json`):** every budget passes with no regressions.
+  - frame p99 1.24 / 2.29 / 1.04 ms (4 panels / maximised / replay);
+  - worst stall 2.5–9.1 ms; 0% dropped;
+  - key-to-PTY 1.36 ms, key-to-pixel 15.6 ms;
+  - `cat` 100 MB 0.80 s, `yes` 5.5 s, 4-grid snapshot p99 1.07 ms, 1M-line ratio 1.03.
+- Benchmark fixes:
+  - Quick headless metrics are the median of 3 runs.
+  - The 1M-line comparison samples both tabs alternately.
+  - App scenarios wait for their window to be in front (macOS 14+ won't hand focus to an app while you work in another), retry once, and count as failed if they never get there.
+  - Each metric is compared with its latest saved value.
+- An A/B run of P0 against P1 on the same machine showed no difference (`cat` 0.86/0.83 vs 0.83/0.82 s). The P0 baseline's 0.784 s was a lucky single run.
 - **Done when (hand check):** launching AgCLI migrates your `settings.json` with a `settings.json.v1.bak` copy next to it; breaking the file shows "settings.json is not valid (line N, column M …)" in the status bar, and the file is not overwritten.
 
 #### P2: Settings screen shell + General + Appearance

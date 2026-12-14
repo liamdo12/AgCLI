@@ -139,9 +139,23 @@ pub fn run(options: BenchOptions, cx: &mut App) {
             }
         });
         cx.background_executor().timer(WARMUP).await;
-        // Measure only a window in front: macOS draws inactive windows at 30 fps.
-        cx.update(|cx| cx.activate(true));
-        let _ = any.update(cx, |_, window, _| window.activate_window());
+        // Measure only a window in front: macOS draws inactive windows at 30 fps. Since
+        // macOS 14 an app may not take focus while the user works in another app, so
+        // keep asking for up to 10 s and record whether it worked.
+        let mut active = false;
+        for _ in 0..20 {
+            cx.update(|cx| cx.activate(true));
+            active = any
+                .update(cx, |_, window, _| {
+                    window.activate_window();
+                    window.is_window_active()
+                })
+                .unwrap_or(false);
+            if active {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+        }
         cx.update(|cx| {
             diagnostics::set_enabled(true);
             diagnostics::start_stall_monitor(cx);
@@ -197,7 +211,11 @@ pub fn run(options: BenchOptions, cx: &mut App) {
             .update(cx, |_, window, _| window.bounds().size)
             .map(|s| (f32::from(s.width), f32::from(s.height)))
             .unwrap_or_default();
-        let report = report(&options, &samples, &key_to_pty, &paint, parsed, elapsed, size);
+        let still_active = any
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false);
+        let mut report = report(&options, &samples, &key_to_pty, &paint, parsed, elapsed, size);
+        report["window_active"] = serde_json::Value::Bool(active && still_active);
         if let Err(error) = write_report(&options.out, &report) {
             tracing::error!(%error, "bench: cannot write the report");
         }
