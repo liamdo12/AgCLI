@@ -6,12 +6,14 @@
 //! - a reader thread does blocking reads, scans OSC, feeds the parser and raises a
 //!   single coalesced `Wakeup` until the UI has consumed it;
 //! - a writer thread drains an input channel, so large pastes never block the UI;
-//! - a waiter thread reaps the shell and reports its exit code.
+//! - a waiter thread reaps the shell and reports its exit code;
+//! - a resizer thread applies size changes (reflowing a long history can take a while),
+//!   so the UI thread never reflows.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -26,6 +28,7 @@ use futures::channel::mpsc::UnboundedSender;
 
 use crate::osc::{OscScanner, ShellEvent};
 use crate::palette;
+use crate::record::{Recorder, RecordingHeader};
 use crate::spawn::{SpawnOptions, base_env};
 
 /// The grid type the UI locks to render and select.
@@ -125,10 +128,44 @@ impl EventProxy {
     }
 }
 
+/// Counters the diagnostics overlay and benchmarks read. Updated by the reader thread.
+#[derive(Debug, Default)]
+pub struct CoreStats {
+    /// Bytes fed to the parser since the shell started.
+    pub bytes_parsed: AtomicU64,
+    /// Longest time one parse slice held the grid lock, in microseconds.
+    pub max_lock_hold_us: AtomicU64,
+    /// When set, the writer thread logs the moment each write reached the PTY
+    /// (key-to-PTY latency in benchmarks).
+    write_log: Mutex<Option<Vec<Instant>>>,
+}
+
+impl CoreStats {
+    pub fn start_write_log(&self) {
+        *self.write_log.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    }
+
+    /// Returns the logged write times and stops logging.
+    pub fn take_write_log(&self) -> Vec<Instant> {
+        self.write_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default()
+    }
+
+    fn log_write(&self) {
+        if let Some(log) = self.write_log.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            log.push(Instant::now());
+        }
+    }
+}
+
 /// A running shell attached to a terminal grid.
 pub struct TerminalCore {
     term: Arc<FairMutex<TerminalTerm>>,
-    pty: Mutex<Pty>,
+    resize_tx: mpsc::Sender<TermSize>,
+    stats: Arc<CoreStats>,
     input: mpsc::Sender<Vec<u8>>,
     size: Arc<Mutex<TermSize>>,
     dirty: Arc<AtomicBool>,
@@ -169,6 +206,23 @@ impl TerminalCore {
         }
         let reader = pty.file().try_clone()?;
         let writer = pty.file().try_clone()?;
+        let recorder = match &options.record_to {
+            Some(path) => {
+                let header = RecordingHeader {
+                    cols: size.cols,
+                    rows: size.rows,
+                    note: options.shell.program.clone(),
+                };
+                match Recorder::create(path, &header) {
+                    Ok(r) => Some(r),
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "cannot record terminal output");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         let shared_size = Arc::new(Mutex::new(size));
@@ -183,22 +237,39 @@ impl TerminalCore {
         };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy)));
         let dirty = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(CoreStats::default());
 
-        spawn_thread("pty-reader", {
+        spawn_thread("pty-reader", Priority::Initiated, {
+            let reader = Reader {
+                file: reader,
+                term: term.clone(),
+                dirty: dirty.clone(),
+                events: events.clone(),
+                stats: stats.clone(),
+                recorder,
+            };
+            move || reader.run()
+        })?;
+        let (resize_tx, resize_rx) = mpsc::channel::<TermSize>();
+        spawn_thread("pty-resizer", Priority::Initiated, {
             let term = term.clone();
             let dirty = dirty.clone();
             let events = events.clone();
-            move || read_loop(reader, term, dirty, events)
+            move || resize_loop(pty, term, resize_rx, dirty, events)
         })?;
-        spawn_thread("pty-writer", move || write_loop(writer, input_rx))?;
-        spawn_thread("pty-waiter", move || {
+        spawn_thread("pty-writer", Priority::Interactive, {
+            let stats = stats.clone();
+            move || write_loop(writer, input_rx, stats)
+        })?;
+        spawn_thread("pty-waiter", Priority::Initiated, move || {
             let code = wait_for_exit(shell_pid as libc::pid_t);
             let _ = events.unbounded_send(TermEvent::Exited(code));
         })?;
 
         Ok(Self {
             term,
-            pty: Mutex::new(pty),
+            resize_tx,
+            stats,
             input: input_tx,
             size: shared_size,
             dirty,
@@ -220,7 +291,9 @@ impl TerminalCore {
         }
     }
 
-    /// Resizes the grid and the PTY (which sends SIGWINCH to the foreground job).
+    /// Resizes the grid and the PTY (which sends SIGWINCH to the foreground job). Returns at
+    /// once: the resizer thread reflows the grid and raises a `Wakeup` when done. Requests
+    /// that arrive while a reflow runs are merged, so only the latest size is applied.
     pub fn resize(&self, size: TermSize) {
         {
             let mut current = self.size.lock().unwrap_or_else(|e| e.into_inner());
@@ -229,11 +302,11 @@ impl TerminalCore {
             }
             *current = size;
         }
-        self.term.lock().resize(size);
-        self.pty
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .on_resize(size.window_size());
+        let _ = self.resize_tx.send(size);
+    }
+
+    pub fn stats(&self) -> &CoreStats {
+        &self.stats
     }
 
     /// Changes how many lines of scrollback the grid keeps.
@@ -273,49 +346,120 @@ impl TerminalCore {
     }
 }
 
-fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
+/// How urgent a thread's work is. macOS schedules by these classes: the UI thread runs
+/// as user-interactive, so parsing a flood never takes CPU time away from drawing, while
+/// typed bytes still go out at once.
+#[derive(Clone, Copy)]
+enum Priority {
+    /// Typed input: as urgent as the UI.
+    Interactive,
+    /// Output parsing and reflow: just below the UI.
+    Initiated,
+}
+
+fn spawn_thread(name: &str, priority: Priority, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
     std::thread::Builder::new()
         .name(name.to_owned())
-        .spawn(f)
+        .spawn(move || {
+            set_thread_priority(priority);
+            f()
+        })
         .map(|_| ())
 }
 
-fn read_loop(
-    mut reader: std::fs::File,
+fn set_thread_priority(priority: Priority) {
+    #[cfg(target_os = "macos")]
+    {
+        let class = match priority {
+            Priority::Interactive => libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
+            Priority::Initiated => libc::qos_class_t::QOS_CLASS_USER_INITIATED,
+        };
+        // SAFETY: only changes the scheduling class of the calling thread.
+        unsafe {
+            libc::pthread_set_qos_class_self_np(class, 0);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = priority;
+}
+
+struct Reader {
+    file: std::fs::File,
     term: Arc<FairMutex<TerminalTerm>>,
     dirty: Arc<AtomicBool>,
     events: UnboundedSender<TermEvent>,
-) {
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut parser: Processor<StdSyncHandler> = Processor::new();
-    let mut scanner = OscScanner::default();
-    let fd = reader.as_raw_fd();
-    loop {
-        // During a synchronized update (DEC 2026) the parser buffers output until the
-        // program ends it or a timeout passes; wake up in time to flush it.
-        if let Some(deadline) = parser.sync_timeout().sync_timeout() {
-            let wait_ms = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
-            if !poll_readable(fd, wait_ms) {
-                parser.stop_sync(&mut *term.lock());
-                mark_dirty(&dirty, &events);
-                continue;
+    stats: Arc<CoreStats>,
+    recorder: Option<Recorder>,
+}
+
+impl Reader {
+    /// Reads until the PTY closes. Each read (at most 64 KB, usually about 1 KB on macOS)
+    /// is parsed under one short lock, so the UI never waits more than about a millisecond.
+    fn run(mut self) {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        let mut scanner = OscScanner::default();
+        let fd = self.file.as_raw_fd();
+        loop {
+            // During a synchronized update (DEC 2026) the parser buffers output until the
+            // program ends it or a timeout passes; wake up in time to flush it.
+            if let Some(deadline) = parser.sync_timeout().sync_timeout() {
+                let wait_ms = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+                if !poll_readable(fd, wait_ms) {
+                    parser.stop_sync(&mut *self.term.lock());
+                    mark_dirty(&self.dirty, &self.events);
+                    continue;
+                }
             }
+            let n = match self.file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // EIO once the shell and everything holding the PTY have exited.
+                Err(_) => break,
+            };
+            let bytes = &buf[..n];
+            if let Some(recorder) = &mut self.recorder
+                && recorder.record(bytes).is_err()
+            {
+                self.recorder = None;
+            }
+            for event in scanner.scan(bytes) {
+                let _ = self.events.unbounded_send(TermEvent::Shell(event));
+            }
+            {
+                let mut term = self.term.lock();
+                let start = Instant::now();
+                parser.advance(&mut *term, bytes);
+                let held = start.elapsed().as_micros() as u64;
+                self.stats.max_lock_hold_us.fetch_max(held, Ordering::Relaxed);
+            }
+            self.stats.bytes_parsed.fetch_add(n as u64, Ordering::Relaxed);
+            mark_dirty(&self.dirty, &self.events);
         }
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            // EIO once the shell and everything holding the PTY have exited.
-            Err(_) => break,
-        };
-        let bytes = &buf[..n];
-        for event in scanner.scan(bytes) {
-            let _ = events.unbounded_send(TermEvent::Shell(event));
+        if let Some(recorder) = &mut self.recorder {
+            let _ = recorder.flush();
         }
-        parser.advance(&mut *term.lock(), bytes);
+        mark_dirty(&self.dirty, &self.events);
+    }
+}
+
+fn resize_loop(
+    pty: Pty,
+    term: Arc<FairMutex<TerminalTerm>>,
+    requests: mpsc::Receiver<TermSize>,
+    dirty: Arc<AtomicBool>,
+    events: UnboundedSender<TermEvent>,
+) {
+    let mut pty = pty;
+    while let Ok(mut size) = requests.recv() {
+        while let Ok(newer) = requests.try_recv() {
+            size = newer;
+        }
+        term.lock().resize(size);
+        pty.on_resize(size.window_size());
         mark_dirty(&dirty, &events);
     }
-    mark_dirty(&dirty, &events);
 }
 
 fn mark_dirty(dirty: &AtomicBool, events: &UnboundedSender<TermEvent>) {
@@ -335,12 +479,13 @@ fn poll_readable(fd: RawFd, timeout_ms: i32) -> bool {
     r != 0
 }
 
-fn write_loop(mut writer: std::fs::File, input: mpsc::Receiver<Vec<u8>>) {
+fn write_loop(mut writer: std::fs::File, input: mpsc::Receiver<Vec<u8>>, stats: Arc<CoreStats>) {
     while let Ok(bytes) = input.recv() {
         if let Err(error) = writer.write_all(&bytes) {
             tracing::debug!(%error, "pty writer stopped");
             break;
         }
+        stats.log_write();
     }
 }
 
@@ -406,6 +551,7 @@ mod tests {
             cwd: Some(std::env::temp_dir()),
             extra_env: HashMap::new(),
             scrollback_lines: 100,
+            record_to: None,
         };
         let core = TerminalCore::spawn(options, TermSize::new(40, 10, 8, 16), tx).expect("spawn");
         (core, rx)
@@ -445,6 +591,11 @@ mod tests {
         let (core, _rx) = spawn_sh("sleep 1");
         core.resize(TermSize::new(100, 30, 8, 16));
         assert_eq!(core.size().cols, 100);
+        // The grid is reflowed on the resizer thread.
+        let start = Instant::now();
+        while core.term().lock().columns() != 100 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(core.term().lock().columns(), 100);
         assert_eq!(core.term().lock().screen_lines(), 30);
     }

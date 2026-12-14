@@ -65,6 +65,25 @@ from your shell's startup files touching those folders (for example a tool insta
 
 macOS shows bell notifications only for apps run from a bundle.
 
+## Performance benchmarks
+
+```sh
+cargo xbench          # headless: parser, PTY throughput, 4-tab snapshot cost, 1M-line history
+cargo xbench app      # in-app scenarios; each opens an AgCLI window in front for ~20 s
+cargo xbench all      # both
+```
+
+Budgets live in `crates/bench/src/budgets.rs` (see PLAN.md §11.8). Results are saved to
+`bench/results/<date>.json`; a run fails if a budget is missed or a metric is more than 10%
+worse than the previous saved run. Fixture files (about 330 MB) are generated once in
+`~/Library/Caches/AgCLI/bench-fixtures`.
+
+- **⌥⌘D** (View › Performance Diagnostics) shows FPS, frame times, main-thread stalls, memory
+  and parse speed per tab.
+- `VTT_RECORD=<folder>` makes every new tab record its output with timings as a `.vttrec` file.
+  Put recordings in `bench/fixtures/` to use them for the replay benchmark. They contain
+  whatever was on screen, so keep personal sessions out of git.
+
 ## Releases
 
 Releases are published as [GitHub Releases](https://github.com/liamdo12/AgCLI/releases).

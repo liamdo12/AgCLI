@@ -90,6 +90,9 @@ pub struct TerminalView {
     resize_task: Option<Task<()>>,
     /// Link under the pointer while ⌘ is held, underlined by the element.
     pub(crate) hovered_link: Option<HoveredLink>,
+    /// What the last frame drew; reused when the grid is busy, and its terminal modes
+    /// let key presses be encoded without waiting for the grid lock.
+    pub(crate) last_snapshot: Option<std::rc::Rc<term::snapshot::GridSnapshot>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -128,6 +131,7 @@ impl TerminalView {
             requested_size: None,
             resize_task: None,
             hovered_link: None,
+            last_snapshot: None,
             _subscriptions: subscriptions,
         }
     }
@@ -221,13 +225,20 @@ impl TerminalView {
         }));
     }
 
+    /// Terminal modes (cursor keys, bracketed paste, mouse). Taken from the last drawn
+    /// frame when there is one, so typing never waits behind the parser.
     fn mode(&self, cx: &App) -> TermMode {
-        *self.session.read(cx).core().term().lock().mode()
+        match &self.last_snapshot {
+            Some(snapshot) => snapshot.mode,
+            None => *self.session.read(cx).core().term().lock().mode(),
+        }
     }
 
     /// Sends typed bytes: jumps back to the live screen and clears the selection first.
     fn write_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
+        // The bytes go to the PTY first, so the key never waits for the grid lock.
+        session.write(bytes);
         {
             let mut term = session.core().term().lock();
             if term.grid().display_offset() != 0 {
@@ -235,7 +246,6 @@ impl TerminalView {
             }
             term.selection = None;
         }
-        session.write(bytes);
         cx.notify();
     }
 
@@ -667,6 +677,7 @@ impl EntityInputHandler for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _span = crate::diagnostics::span("terminal_view_render");
         let exited = self.session.read(cx).exit_code();
         div()
             .id("terminal")

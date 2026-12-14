@@ -196,6 +196,7 @@ mod tests {
             cwd: Some(home.path().to_path_buf()),
             extra_env: env,
             scrollback_lines: 100,
+            record_to: None,
         };
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let core = TerminalCore::spawn(options, TermSize::new(80, 24, 8, 16), tx).unwrap();

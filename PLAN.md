@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 in progress.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 done, waiting for your OK to start P1.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -673,19 +673,31 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 
 ### 11.9 Milestones (each ends with build, clippy, tests, `cargo xbench`, `--bench all`, a launch, ticked boxes, a commit and a summary; then I wait for your OK)
 
-#### P0: Benchmark harness, pipeline hardening, diagnostics
-- [ ] `crates/bench` from the spike; `cargo xbench`; results JSON + baseline compare
-- [ ] Always-built diagnostics layer: frame/stall probes, signposts (`os_signpost` via FFI), ⌥⌘D overlay (FPS, frame graph, parse MB/s, dirty rows/frame, memory per tab)
-- [ ] `--bench` app mode: scripted 4-tab workloads, a window at the given size, synthetic keys for latency, then quit and write JSON
-- [ ] `VTT_RECORD=<file>` recorder in the reader thread; `.vttrec` player; synthetic fixtures now, and **your** recorded Claude Code sessions (classic + fullscreen) added when you run them (hand step, Q4)
-- [ ] Parse slices capped at 256 KB per lock; resize/reflow moved to the reader thread
-- [ ] `TerminalView` as a cached view; fix the launch/focus stall spikes
-- Files: `crates/bench/*`, `crates/term/src/core.rs`, `crates/ui/src/{diagnostics,terminal_element,terminal_view}.rs`, `crates/app/src/main.rs`
-- Tests: recorder round-trip; slice cap keeps the lock ≤ 2 ms on a 100 MB flood; resize doesn't touch the UI thread (stall probe in the bench)
-- **Done when:**
-  - `cargo xbench` and `--bench all` pass every C5 budget at window and maximised size;
-  - ⌥⌘D shows live numbers;
-  - you can type while `cat` of the 100 MB file runs.
+#### P0: Benchmark harness, pipeline hardening, diagnostics (done 2026-12-14)
+- [x] `crates/bench`, run with `cargo xbench` / `cargo xbench app` / `cargo xbench all`; results go to `bench/results/<date>.json` and are compared with the previous run (more than 10% worse, beyond a noise floor, fails)
+- [x] Always-built diagnostics layer: frame/stall probes, named work spans (which piece of main-thread work was slow), and the ⌥⌘D overlay (View › Performance Diagnostics) showing FPS, frame graph, stalls, RSS, parse MB/s and grid memory per tab. *Changed:* `os_signpost` is a C macro API that is impractical over FFI, so named spans written into the bench report replace it. Glyph-atlas usage is shown as "managed by GPUI" because GPUI doesn't expose it.
+- [x] `--bench stream4|latency|replay|idle [--maximize]` app mode: scripted tabs on a throwaway data folder, synthetic key presses, JSON report, quit
+- [x] `VTT_RECORD=<folder>` recorder in the reader thread; `.vttrec` format and `--play` player; a synthetic sync-output fixture is in use until your Claude Code recordings are added to `bench/fixtures/` (hand step)
+- [x] Parse slices: each read (≤ 64 KB) is parsed under one lock (p99 0.46 ms, so no extra cap needed). Resize/reflow moved to a resizer thread: the UI call returns in 0.006 ms.
+- [x] `TerminalView` is a cached view. A frame waits at most 3 ms for the grid, then redraws the last snapshot. Key encoding uses the last snapshot's modes, and bytes go to the PTY before any grid lock. Thread priorities: the key writer is user-interactive; the reader, resizer and waiter are user-initiated (this removed 12 ms snapshot spikes under load).
+- [ ] Launch-time stall (25–45 ms once while the window first opens) is not investigated yet. It is outside every benchmark window (all run after a 3 s warm-up). Carried to P2, which reworks startup for the settings screen.
+- Tests: recorder round-trip and bad files; percentile and frame grouping; budget/regression logic; bench key↔write matching; resize test updated for the async reflow. Totals: 164 passing.
+- **Result (quiet machine, VM and Rider closed, 120 Hz, `bench/results/2026-12-14-102827.json`):**
+
+| Budget | Result | Limit |
+|---|---|---|
+| frame work p99, 4 panels 1440×900 / maximised 2056×1290 / replay | 1.29 / 2.39 / 1.08 ms | ≤ 8 ms |
+| worst main-thread stall (stream4 / maximised / typing / replay) | 8.9 / 12.1 / 8.6 / 9.3 ms | ≤ 16 ms |
+| dropped frames (stream4 / maximised) | 0.1% / 0.3% | < 1% |
+| key-to-PTY p99 / key-to-pixel p99, under load | 1.39 / 15.6 ms | < 10 / < 25 ms |
+| idle | 0 frames | ~0 |
+| `cat` 100 MB / `yes \| head -n 10M` | 0.78 / 5.9 s | iTerm2 2.39 / 10.1 s |
+| 4 busy grids copied per frame, p99 | 1.08 ms | ≤ 4 ms |
+| 1M-line history vs fresh tab | 1.03× | ≤ 1.10× |
+| 1M-line memory / reflow | 4.8 GB / 0.29 s | pending P8 (256 MB / 0.25 s) |
+
+  With the VM and Rider running, rare single stalls of 14–32 ms appeared (p99 still 2–3.6 ms). The profile showed GPUI waiting in `CAMetalLayer nextDrawable` and the OS not scheduling the main thread. Per your choice, budgets are judged on a quiet machine.
+- Not measured: 60 Hz (needs the display switched by hand).
 
 #### P1: Settings model
 - [ ] `model::settings` (nested, `version: 2`), defaults, ranges, `migrate` v1 → v2, descriptors table, `settings.schema.json` generated by a test-guarded `cargo xtask`-style bin

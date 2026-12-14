@@ -74,6 +74,10 @@ pub struct Workspace {
     rail_toggles: usize,
     /// Re-render when settings (or a settings problem) change.
     _settings_observers: Vec<Subscription>,
+    /// Parse counters at the last overlay refresh, for MB/s per tab.
+    diag_prev: HashMap<TabId, (u64, std::time::Instant)>,
+    /// Redraws the diagnostics overlay twice a second while it is showing.
+    diag_refresh: Option<gpui::Task<()>>,
     /// The right-click menu of a tab, and where it was opened.
     pub(crate) tab_menu: Option<(TabId, gpui::Point<gpui::Pixels>)>,
     /// A tab whose name is being edited in place in the sidebar.
@@ -115,8 +119,14 @@ impl Workspace {
             _settings_observers: vec![
                 cx.observe_global::<Settings>(|_, cx| cx.notify()),
                 cx.observe_global::<crate::settings::SettingsProblem>(|_, cx| cx.notify()),
+                cx.observe_global::<crate::diagnostics::DiagnosticsOverlay>(|ws, cx| {
+                    ws.update_diagnostics_refresh(cx)
+                }),
             ],
+            diag_prev: HashMap::new(),
+            diag_refresh: None,
         };
+        workspace.update_diagnostics_refresh(cx);
         let tabs: Vec<(TabId, PathBuf)> = workspace
             .session
             .tabs
@@ -436,6 +446,71 @@ impl Workspace {
             .or_else(|| Some(tab.cwd.clone()))
     }
 
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
+    fn diagnostics_shown(cx: &gpui::App) -> bool {
+        cx.try_global::<crate::diagnostics::DiagnosticsOverlay>()
+            .is_some_and(|o| o.0)
+    }
+
+    fn update_diagnostics_refresh(&mut self, cx: &mut Context<Self>) {
+        if !Self::diagnostics_shown(cx) {
+            self.diag_refresh = None;
+            cx.notify();
+            return;
+        }
+        if self.diag_refresh.is_none() {
+            self.diag_refresh = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Per-tab numbers for the diagnostics overlay.
+    fn diagnostic_lines(&mut self, cx: &gpui::App) -> Vec<crate::diagnostics::TabLine> {
+        let now = std::time::Instant::now();
+        let mut lines = Vec::new();
+        for tab in &self.session.tabs {
+            let Some(session) = self.terminal(tab.id) else {
+                continue;
+            };
+            let core = session.read(cx).core();
+            let parsed = core
+                .stats()
+                .bytes_parsed
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let (prev, at) = self.diag_prev.get(&tab.id).copied().unwrap_or((parsed, now));
+            let secs = now.duration_since(at).as_secs_f64();
+            let parse_mb_s = if secs > 0.0 {
+                (parsed - prev) as f64 / secs / 1e6
+            } else {
+                0.0
+            };
+            self.diag_prev.insert(tab.id, (parsed, now));
+            let grid_mb = {
+                use term::alacritty_terminal::grid::Dimensions;
+                let term = core.term().lock();
+                let cells = term.grid().total_lines() * term.columns();
+                (cells * std::mem::size_of::<term::alacritty_terminal::term::cell::Cell>()) as f64 / 1e6
+            };
+            lines.push(crate::diagnostics::TabLine {
+                title: display_title(tab),
+                parse_mb_s,
+                grid_mb,
+            });
+        }
+        lines
+    }
+
     pub(crate) fn terminal(&self, tab: TabId) -> Option<&Entity<TerminalSession>> {
         match self.terminals.get(&tab)? {
             TabTerminal::Running { session, .. } => Some(session),
@@ -503,6 +578,7 @@ pub fn display_path(path: &Path) -> String {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _span = crate::diagnostics::span("workspace_render");
         div()
             .size_full()
             .relative()
@@ -604,6 +680,10 @@ impl Render for Workspace {
             )
             .children(crate::tab_menu::render(self, cx))
             .children(crate::palette::render(self, cx))
+            .when(Self::diagnostics_shown(cx), |root| {
+                let lines = self.diagnostic_lines(cx);
+                root.child(crate::diagnostics::overlay(&lines))
+            })
     }
 }
 

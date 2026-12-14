@@ -57,6 +57,8 @@ pub struct SpawnOptions {
     /// Extra variables (e.g. shell integration) layered over [`base_env`].
     pub extra_env: HashMap<String, String>,
     pub scrollback_lines: usize,
+    /// Write all PTY output with timings to this `.vttrec` file (benchmark fixtures).
+    pub record_to: Option<PathBuf>,
 }
 
 /// Variables we set for every shell. The rest of the user's environment is inherited.

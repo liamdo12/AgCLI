@@ -1,7 +1,9 @@
 //! GPUI views: the workspace window, title bar, sidebar, status bar and terminal panels.
 
 pub mod assets;
+pub mod bench;
 mod box_drawing;
+pub mod diagnostics;
 mod fuzzy;
 mod group_menu;
 pub mod keymap;
@@ -53,6 +55,8 @@ gpui::actions!(
         ToggleSecureKeyboardEntry,
         /// Open settings.json in the default editor.
         OpenSettings,
+        /// Show or hide the performance diagnostics overlay.
+        ToggleDiagnostics,
     ]
 );
 

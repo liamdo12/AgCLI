@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+libc.workspace = true
 directories.workspace = true
 futures.workspace = true
 gpui.workspace = true

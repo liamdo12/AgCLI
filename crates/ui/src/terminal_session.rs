@@ -18,6 +18,24 @@ pub struct IntegrationDir(pub Option<PathBuf>);
 
 impl Global for IntegrationDir {}
 
+/// Benchmark mode runs this program in every tab instead of the user's shell.
+pub static BENCH_SHELL: std::sync::OnceLock<ShellSpec> = std::sync::OnceLock::new();
+
+/// When `VTT_RECORD` names a folder, every new tab records its output there as a
+/// `.vttrec` file (replay fixtures for the benchmarks). Off unless the variable is set.
+fn record_path() -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let dir = PathBuf::from(std::env::var_os("VTT_RECORD")?);
+    std::fs::create_dir_all(&dir).ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    Some(dir.join(format!("tab-{stamp}-{n}.vttrec")))
+}
+
 /// How often to check the foreground process (shells without integration) and the
 /// working directory (shells that do not send OSC 7).
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -67,7 +85,12 @@ impl TerminalSession {
     ) -> std::io::Result<StartedShell> {
         let mut shell = ShellSpec::login(settings.shell.as_deref());
         let mut extra_env = std::collections::HashMap::new();
+        let bench_shell = BENCH_SHELL.get();
+        if let Some(bench) = bench_shell {
+            shell = bench.clone();
+        }
         if settings.shell_integration
+            && bench_shell.is_none()
             && let Some(dir) = integration_dir
             && let Some(injection) = term::integration::prepare(&shell, dir, &|k| std::env::var(k).ok())
         {
@@ -79,6 +102,7 @@ impl TerminalSession {
             cwd: cwd.clone(),
             extra_env,
             scrollback_lines: settings.scrollback_lines,
+            record_to: record_path(),
         };
         let (tx, events) = futures::channel::mpsc::unbounded();
         let core = TerminalCore::spawn(options, TermSize::new(80, 24, 8, 20), tx)?;
@@ -140,6 +164,7 @@ impl TerminalSession {
     }
 
     fn handle_batch(&mut self, batch: Vec<TermEvent>, cx: &mut Context<Self>) {
+        let _span = crate::diagnostics::span("session_events");
         let mut repaint = false;
         for event in batch {
             match event {
@@ -196,6 +221,7 @@ impl TerminalSession {
     /// Fallbacks for shells without integration: the foreground process decides
     /// Running, and the shell's folder is read from the process table.
     fn poll(&mut self, cx: &mut Context<Self>) {
+        let _span = crate::diagnostics::span("session_poll");
         if self.exit_code.is_some() {
             return;
         }

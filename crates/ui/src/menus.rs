@@ -77,6 +77,8 @@ pub fn app_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Bigger", IncreaseFontSize),
                 MenuItem::action("Smaller", DecreaseFontSize),
                 MenuItem::action("Actual Size", ResetFontSize),
+                MenuItem::separator(),
+                MenuItem::action("Performance Diagnostics", crate::ToggleDiagnostics),
             ],
             disabled: false,
         },

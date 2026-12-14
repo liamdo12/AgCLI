@@ -1,2 +1,6 @@
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+
+[alias]
+# Benchmark suite: `cargo xbench` (headless) or `cargo xbench all` (also opens app windows).
+xbench = "run --release -p bench --"

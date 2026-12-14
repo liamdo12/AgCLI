@@ -12,8 +12,14 @@ use gpui::{
 use term::TermSize;
 use term::snapshot::{CellStyle, CursorKind, GridSnapshot, SnapshotCell};
 
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use crate::box_drawing;
+use crate::diagnostics;
 use crate::terminal_view::{CellMetrics, GridGeometry, TerminalView, grid_size};
+use term::TerminalTerm;
+use term::alacritty_terminal::sync::FairMutex;
 
 /// Space between the panel edge and the grid.
 const PADDING_X: f32 = 8.0;
@@ -302,11 +308,32 @@ impl Element for TerminalElement {
         self.view
             .update(cx, |view, cx| view.request_resize(term_size, cx));
 
-        let snapshot = {
+        let probe = diagnostics::panel_begin();
+        let _span = diagnostics::span("panel_prepaint");
+        let (snapshot, fresh) = {
             let view = self.view.read(cx);
             let session = view.session().read(cx);
-            let term = session.core().term().lock();
-            GridSnapshot::capture(&term)
+            match lock_briefly(session.core().term()) {
+                Some(term) => (Rc::new(GridSnapshot::capture(&term)), true),
+                // The grid is busy (a reflow): draw the last frame again and retry next frame.
+                None => (view.last_snapshot.clone().unwrap_or_default(), false),
+            }
+        };
+        if !fresh {
+            window.request_animation_frame();
+        }
+        diagnostics::check_paint(|marker| {
+            snapshot
+                .lines
+                .iter()
+                .flatten()
+                .filter(|cell| cell.text.starts_with(marker))
+                .count()
+        });
+        let dirty_rows = if probe.is_some() {
+            changed_rows(self.view.read(cx).last_snapshot.as_deref(), &snapshot)
+        } else {
+            0
         };
         let mut state = layout(
             &snapshot,
@@ -332,6 +359,7 @@ impl Element for TerminalElement {
             .map(|(b, _)| *b)
             .or_else(|| state.cursor.as_ref().map(|c| c.bounds));
         self.view.update(cx, |view, _| {
+            view.last_snapshot = Some(snapshot.clone());
             view.set_geometry(GridGeometry {
                 origin: inner.origin,
                 cell_width: metrics.cell_width,
@@ -341,6 +369,7 @@ impl Element for TerminalElement {
                 cursor_bounds,
             })
         });
+        diagnostics::panel_end(probe, dirty_rows);
         state
     }
 
@@ -354,6 +383,8 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let probe = diagnostics::panel_begin();
+        let _span = diagnostics::span("panel_paint");
         let focus = self.view.read(cx).focus_handle_ref().clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
@@ -411,5 +442,36 @@ impl Element for TerminalElement {
                 .line
                 .paint(text.origin, line_height, TextAlign::Left, None, window, cx);
         }
+        diagnostics::panel_end(probe, 0);
+    }
+}
+
+/// Longest a frame waits for the grid. The reader holds it for about a millisecond per
+/// slice; only a reflow holds it longer, and then the last snapshot is drawn instead.
+const LOCK_WAIT: Duration = Duration::from_millis(3);
+
+fn lock_briefly(term: &FairMutex<TerminalTerm>) -> Option<impl std::ops::Deref<Target = TerminalTerm> + '_> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        if let Some(guard) = term.try_lock_unfair() {
+            return Some(guard);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// Rows whose cells differ from the previous snapshot (diagnostics only).
+fn changed_rows(previous: Option<&GridSnapshot>, current: &GridSnapshot) -> u32 {
+    match previous {
+        Some(prev) if prev.lines.len() == current.lines.len() => prev
+            .lines
+            .iter()
+            .zip(&current.lines)
+            .filter(|(a, b)| a != b)
+            .count() as u32,
+        _ => current.lines.len() as u32,
     }
 }

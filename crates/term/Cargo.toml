@@ -12,6 +12,7 @@ libc.workspace = true
 linkify.workspace = true
 theme.workspace = true
 tracing.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

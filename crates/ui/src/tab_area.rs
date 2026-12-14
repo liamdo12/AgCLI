@@ -292,7 +292,13 @@ fn panel(
         .flex()
         .flex_col()
         .child(header)
-        .child(div().flex_1().min_h_0().children(view))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                // Cached: a panel whose terminal did not change reuses its last frame.
+                .children(view.map(|v| v.cached(gpui::StyleRefinement::default().size_full()))),
+        )
         .when_some(workspace.failure(tab), |d, message| {
             d.child(
                 div()

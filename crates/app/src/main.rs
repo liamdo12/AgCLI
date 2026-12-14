@@ -7,9 +7,37 @@ use gpui::App;
 use ui::assets::Assets;
 use ui::store::{SessionStore, data_dir, home_dir};
 use ui::terminal_session::IntegrationDir;
-use ui::{OpenSettings, Quit, ToggleSecureKeyboardEntry, keymap, menus, notify, settings_watch, windows};
+use ui::{
+    OpenSettings, Quit, ToggleDiagnostics, ToggleSecureKeyboardEntry, diagnostics, keymap, menus, notify,
+    settings_watch, windows,
+};
+
+/// What the command line asked for.
+enum Mode {
+    /// Normal app: restore the saved windows.
+    App,
+    /// `--bench <scenario> …`: run a benchmark window, write a report, quit.
+    Bench(ui::bench::BenchOptions),
+}
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = play_recording(&args) {
+        std::process::exit(code);
+    }
+    let mode = match parse_bench(&args) {
+        Ok(mode) => mode,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if let Mode::Bench(_) = mode {
+        // A throwaway data folder: the benchmark never touches the user's session.
+        let dir = std::env::temp_dir().join(format!("agcli-bench-{}", std::process::id()));
+        // SAFETY: set before any other thread starts.
+        unsafe { std::env::set_var("VTT_DATA_DIR", &dir) };
+    }
     init_logging();
 
     gpui_platform::application()
@@ -39,6 +67,7 @@ fn main() {
             cx.bind_keys(bindings);
             cx.on_action(|_: &Quit, cx| windows::quit(cx));
             cx.on_action(|_: &OpenSettings, cx| settings_watch::open_settings_file(cx));
+            cx.on_action(|_: &ToggleDiagnostics, cx| diagnostics::toggle(cx));
             cx.on_action(|_: &ToggleSecureKeyboardEntry, cx| windows::toggle_secure_keyboard_entry(cx));
             cx.on_app_quit(|cx| {
                 windows::release_secure_keyboard_entry(cx);
@@ -54,11 +83,72 @@ fn main() {
             })
             .detach();
 
-            for session in sessions {
-                windows::open_workspace_window(session, HashMap::new(), cx);
+            match mode {
+                Mode::App => {
+                    for session in sessions {
+                        windows::open_workspace_window(session, HashMap::new(), cx);
+                    }
+                    cx.activate(true);
+                }
+                Mode::Bench(options) => ui::bench::run(options, cx),
             }
-            cx.activate(true);
         });
+}
+
+/// `--play <file.vttrec> [--speed max|1]` writes a recording to stdout (used by the replay
+/// benchmark inside a tab) and returns the exit code.
+fn play_recording(args: &[String]) -> Option<i32> {
+    let path = flag(args, "--play")?;
+    let realtime = flag(args, "--speed").as_deref() == Some("1");
+    let (_, chunks) = match term::record::read(std::path::Path::new(&path)) {
+        Ok(recording) => recording,
+        Err(error) => {
+            eprintln!("cannot read {path}: {error}");
+            return Some(1);
+        }
+    };
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for chunk in chunks {
+        if realtime {
+            std::thread::sleep(chunk.delay);
+        }
+        if out.write_all(&chunk.bytes).is_err() {
+            return Some(0);
+        }
+    }
+    let _ = out.flush();
+    Some(0)
+}
+
+fn parse_bench(args: &[String]) -> Result<Mode, String> {
+    let Some(scenario) = flag(args, "--bench") else {
+        return Ok(Mode::App);
+    };
+    let usage = "usage: --bench stream4|latency|idle|replay --fixtures DIR --out FILE \
+                 [--seconds N] [--maximize] [--replay FILE.vttrec]";
+    let replay = flag(args, "--replay").map(Into::into);
+    let scenario = ui::bench::Scenario::parse(&scenario, replay).ok_or(usage)?;
+    let fixtures = flag(args, "--fixtures").ok_or(usage)?.into();
+    let out = flag(args, "--out").ok_or(usage)?.into();
+    let seconds = flag(args, "--seconds")
+        .map(|s| s.parse::<u64>().map_err(|_| usage.to_owned()))
+        .transpose()?
+        .unwrap_or(20);
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(Mode::Bench(ui::bench::BenchOptions {
+        scenario,
+        seconds,
+        maximize: args.iter().any(|a| a == "--maximize"),
+        fixtures,
+        out,
+        exe,
+    }))
+}
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    args.get(i + 1).cloned()
 }
 
 fn load_fonts(cx: &App) -> anyhow::Result<()> {
