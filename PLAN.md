@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 in progress.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -802,11 +802,28 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - **Result (`bench/results/2026-12-14-140240.json`):** every budget passes with no regressions. Frame p99 is 1.24 / 2.33 / 1.05 ms, worst stall 2.4–9.7 ms, dropped frames 0–0.1%, key-to-PTY 1.38 ms, key-to-pixel 15.6 ms. Idle couldn't get the window in front (macOS kept focus with the app in use). Run separately, still inactive, it drew 0 frames; an inactive window draws whenever something changes, at up to 30 fps, so this still shows nothing asked to be drawn.
 - **Done when (hand check):** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
 
-#### P4: D1 + D2, count badges and hover previews (sidebar + rail)
-- [ ] Red pill (#CF2F37, white bold; contrast checked ≥ 4.5:1) on collapsed group headers and rail tiles, with the accessible label "4 tabs"
-- [ ] Hover card (delay, warm switching, placement and flipping, hide rules, contents, "show output" off mode); `preview_lines` with `try_lock`
-- Tests: contrast; card timing state machine (model test); headless hover → card shows, moving switches instantly, click/scroll/key hides; preview never blocks (contention test)
-- **Done when:** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
+#### P4: D1 + D2, count badges and hover previews (sidebar + rail) (done 2026-12-14, waiting for the in-app benchmark)
+- [x] **D1:**
+  - Red pill (`#CF2F37`, white bold; contrast 5.0:1, tested) for the tab count on collapsed group headers and on rail group tiles.
+  - On rail tiles, a bell or error now shows as a small dot instead of recolouring the count.
+  - The pill has the accessibility role Label and the name "4 tabs" (GPUI 0.3's AccessKit support).
+  - The 1–4 on-screen slot numbers are unchanged.
+- [x] **D2 hover cards** (sidebar rows and rail tab tiles):
+  - **Timing:** the delay comes from Settings (Instant / 0.5 s / 1 s). While a card is open, or within 300 ms of one closing, the next tab's card opens at once.
+  - **Hiding:** on leaving the tab, a click (stays hidden until the pointer leaves), sidebar scroll, any key press, and while the palette or a menu is open.
+  - **Placement:** to the right of the sidebar or rail at the pointer's row, kept inside the window.
+  - **Contents (320 px):** status dot, title and coloured status (Running / Exited N / Needs attention / Exited 0 / Idle); group chip and folder; the last 6 non-empty visible lines in the tab's colours (mono 11 px, cut to width); program and running or idle time; and a hint (On screen / N tabs on screen / ⌘-click to show beside). "Show latest output" off leaves out the lines.
+  - **Output lines:** `TerminalCore::try_preview` reads only the visible rows with `try_lock`, so the parser is never blocked; on contention the last lines are reused. No scrollback is copied.
+  - **Focus and screen readers:** the card isn't focusable. Tab rows carry an accessibility label (title) and description (status, group, folder, program). The rail's text tooltip is replaced by the card when cards are on.
+- [x] **Benchmark scenario `hover`:** four streaming panels while a card opens and closes every 200 ms. New budgets: frame p99 ≤ 8 ms, < 1% dropped, no stall > 16 ms, card drawn ≤ 8.4 ms (one 120 Hz frame) after it is requested.
+- Fixed on the way: the intermittent failure seen in P2 was the theme-card test reading the process-wide palette while parallel tests reset it. It now checks the palette its setting selects.
+- Tests: 11 new.
+  - Hover timing: delay, instant switch, cold after a pause, leave cancels, click suppresses until leave, Instant delay.
+  - Preview reader: last non-empty rows with colours, cut to width.
+  - Badge contrast.
+  - UI: red counts in the sidebar and rail; card after the delay, switches instantly, hidden by a key; cards off.
+  - Totals: 217 passing.
+- **Done when (hand check):** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
 
 #### P5: D3, horizontal tab strip
 - [ ] `TabStrip` under the title bar: group chips (collapse, red count, attention mark), underlines, divider, ungrouped tabs, +, search

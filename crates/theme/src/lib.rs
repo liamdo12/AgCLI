@@ -372,6 +372,12 @@ impl GroupColorToken {
     pub const CHIP_TEXT: u32 = 0x0E1013;
 }
 
+/// The tab count on a collapsed group: white bold text on red, the same in both themes.
+pub mod count_badge {
+    pub const BACKGROUND: u32 = 0xCF2F37;
+    pub const TEXT: u32 = 0xFFFFFF;
+}
+
 /// Terminal colours: default foreground/background, cursor and the 16 ANSI colours.
 pub mod terminal {
     use super::with;
@@ -493,6 +499,11 @@ mod tests {
             let ratio = contrast_ratio(GroupColorToken::CHIP_TEXT, c.hex());
             assert!(ratio >= 4.5, "{c:?} chip contrast {ratio:.2}");
         }
+    }
+
+    #[test]
+    fn count_badge_text_is_readable() {
+        assert!(contrast_ratio(count_badge::TEXT, count_badge::BACKGROUND) >= 4.5);
     }
 
     #[test]

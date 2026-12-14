@@ -317,6 +317,13 @@ impl TerminalCore {
         let _ = self.resize_tx.send(size);
     }
 
+    /// The last `lines` non-empty visible rows for a hover card, or `None` if the parser
+    /// holds the grid right now (the caller keeps what it showed before).
+    pub fn try_preview(&self, lines: usize, cols: usize) -> Option<Vec<crate::preview::PreviewLine>> {
+        let term = self.term.try_lock_unfair()?;
+        Some(crate::preview::preview_lines(&term, lines, cols))
+    }
+
     pub fn stats(&self) -> &CoreStats {
         &self.stats
     }

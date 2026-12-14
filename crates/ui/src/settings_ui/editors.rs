@@ -443,22 +443,23 @@ pub fn settings_file(cx: &mut Context<SettingsScreen>) -> AnyElement {
             }),
         )
         .child(
-            controls::text_button("advanced-reset", "Reset all settings…", false)
-                .on_click(cx.listener(|_, _, window, cx| {
-                let answer = window.prompt(
+            controls::text_button("advanced-reset", "Reset all settings…", false).on_click(cx.listener(
+                |_, _, window, cx| {
+                    let answer = window.prompt(
                     gpui::PromptLevel::Warning,
                     "Reset all settings?",
                     Some("Every setting goes back to its default. Your tabs, groups and shortcuts are kept."),
                     &["Reset", "Cancel"],
                     cx,
                 );
-                cx.spawn(async move |_, cx| {
-                    if answer.await == Ok(0) {
-                        cx.update(crate::settings_watch::reset_all);
-                    }
-                })
-                .detach();
-            })),
+                    cx.spawn(async move |_, cx| {
+                        if answer.await == Ok(0) {
+                            cx.update(crate::settings_watch::reset_all);
+                        }
+                    })
+                    .detach();
+                },
+            )),
         )
         .into_any_element()
 }

@@ -25,6 +25,8 @@ pub enum Scenario {
     Idle,
     /// Four panels replaying a `.vttrec` recording at full speed.
     Replay(PathBuf),
+    /// Four panels streaming while a tab hover card opens and closes every 200 ms.
+    Hover,
 }
 
 impl Scenario {
@@ -33,6 +35,7 @@ impl Scenario {
             "stream4" => Some(Self::Stream4),
             "latency" => Some(Self::Latency),
             "idle" => Some(Self::Idle),
+            "hover" => Some(Self::Hover),
             "replay" => replay.map(Self::Replay),
             _ => None,
         }
@@ -44,6 +47,7 @@ impl Scenario {
             Self::Latency => "latency",
             Self::Idle => "idle",
             Self::Replay(_) => "replay",
+            Self::Hover => "hover",
         }
     }
 }
@@ -78,7 +82,7 @@ fn shell_script(options: &BenchOptions) -> String {
     match options.scenario {
         Scenario::Idle => "exec sleep 100000".to_owned(),
         Scenario::Replay(_) => replay,
-        Scenario::Stream4 | Scenario::Latency => format!(
+        Scenario::Stream4 | Scenario::Latency | Scenario::Hover => format!(
             "case \"$PWD\" in \
                */w1) {};; */w2) {};; */w3) {};; */w4) {};; \
                */typing) exec cat;; \
@@ -123,7 +127,11 @@ pub fn run(options: BenchOptions, cx: &mut App) {
     });
     // Measure true idle: a blinking cursor would draw two frames a second. The bench runs
     // on a throwaway data folder, so this never touches the user's settings.
-    let _ = crate::settings_watch::update(cx, |s| s.appearance.cursor_blink = false);
+    let _ = crate::settings_watch::update(cx, |s| {
+        s.appearance.cursor_blink = false;
+        // The hover scenario measures the card itself, not the delay before it.
+        s.tabs.preview_delay = model::settings::PreviewDelay::Instant;
+    });
     crate::windows::open_workspace_window(bench_session(&options), Default::default(), cx);
     cx.activate(true);
     cx.spawn(async move |cx| {
@@ -197,6 +205,19 @@ pub fn run(options: BenchOptions, cx: &mut App) {
                     window.dispatch_keystroke(key, cx);
                 });
                 cx.background_executor().timer(KEY_INTERVAL).await;
+            } else if options.scenario == Scenario::Hover {
+                let tab = handle.update(cx, |ws, _, _| ws.session().tabs[1].id).ok();
+                if let Some(tab) = tab {
+                    let anchor = crate::hover_card::Anchor::Beside {
+                        right_edge: 280.0,
+                        y: 120.0,
+                    };
+                    diagnostics::hover_requested(Instant::now());
+                    let _ = handle.update(cx, |ws, _, cx| ws.hover_tab(tab, true, anchor, cx));
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    let _ = handle.update(cx, |ws, _, cx| ws.hover_tab(tab, false, anchor, cx));
+                }
+                cx.background_executor().timer(Duration::from_millis(200)).await;
             } else {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
             }
@@ -205,6 +226,7 @@ pub fn run(options: BenchOptions, cx: &mut App) {
         let parsed = total_parsed(&handle, cx).saturating_sub(parsed_before);
         let samples = diagnostics::take_samples();
         let paint = diagnostics::take_paint_latencies();
+        let hover = diagnostics::take_hover_latencies();
         let writes = match &typing {
             Some((session, _)) => cx.update(|cx| session.read(cx).core().stats().take_write_log()),
             None => Vec::new(),
@@ -218,6 +240,7 @@ pub fn run(options: BenchOptions, cx: &mut App) {
             .update(cx, |_, window, _| window.is_window_active())
             .unwrap_or(false);
         let mut report = report(&options, &samples, &key_to_pty, &paint, parsed, elapsed, size);
+        report["hover_card_ms"] = stats(&hover);
         report["window_active"] = serde_json::Value::Bool(active && still_active);
         if let Err(error) = write_report(&options.out, &report) {
             tracing::error!(%error, "bench: cannot write the report");

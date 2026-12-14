@@ -68,6 +68,8 @@ pub struct TerminalSession {
     status: StatusMachine,
     /// The shell reported its folder with OSC 7, so polling the cwd is not needed.
     osc7_seen: bool,
+    /// When output last arrived (hover card "last output … ago").
+    last_output: std::time::Instant,
     _events: Task<()>,
     _poll: Task<()>,
 }
@@ -176,6 +178,7 @@ impl TerminalSession {
             exit_code: None,
             status: StatusMachine::default(),
             osc7_seen: false,
+            last_output: std::time::Instant::now(),
             _events: events,
             _poll: poll,
         }
@@ -186,7 +189,10 @@ impl TerminalSession {
         let mut repaint = false;
         for event in batch {
             match event {
-                TermEvent::Wakeup => repaint |= self.core.take_dirty(),
+                TermEvent::Wakeup => {
+                    self.last_output = std::time::Instant::now();
+                    repaint |= self.core.take_dirty();
+                }
                 TermEvent::Bell => cx.emit(SessionEvent::Bell),
                 TermEvent::Title(title) => {
                     self.title = Some(title);
@@ -260,6 +266,10 @@ impl TerminalSession {
     }
 
     /// Name of the program in front, if it is not the shell (e.g. `vim`).
+    pub fn last_output(&self) -> std::time::Instant {
+        self.last_output
+    }
+
     pub fn foreground_program(&self) -> Option<String> {
         let pgid = self.core.foreground_pgid()?;
         (pgid != self.core.shell_pid() as i32)

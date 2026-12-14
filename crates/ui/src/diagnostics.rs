@@ -190,6 +190,31 @@ pub fn check_paint(count: impl FnOnce(char) -> usize) {
     }
 }
 
+static HOVER_REQUESTED: Mutex<Option<Instant>> = Mutex::new(None);
+static HOVER_LATENCIES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+
+/// The bench asked for a hover card at `at`.
+pub fn hover_requested(at: Instant) {
+    *HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+}
+
+/// A hover card was built for this frame: records the time since it was requested.
+pub fn hover_drawn() {
+    if !enabled() {
+        return;
+    }
+    if let Some(at) = HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        HOVER_LATENCIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(at.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
+pub fn take_hover_latencies() -> Vec<f64> {
+    std::mem::take(&mut *HOVER_LATENCIES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 pub fn take_paint_latencies() -> Vec<f64> {
     std::mem::take(&mut *PAINT_LATENCIES.lock().unwrap_or_else(|e| e.into_inner()))
 }

@@ -122,6 +122,26 @@ pub const BUDGETS: &[Budget] = &[
         "key-to-pixel p99 < 25 ms under load",
     ),
     max("app_idle_fps", 0.2, "idle: no frames drawn"),
+    max(
+        "app_hover_frame_work_ms_p99",
+        8.0,
+        "frame p99 ≤ 8 ms while hover cards open and close",
+    ),
+    max(
+        "app_hover_dropped_ratio",
+        0.01,
+        "hover cards drop no terminal frames (< 1%)",
+    ),
+    max(
+        "app_hover_stall_ms_max",
+        16.0,
+        "no main-thread stall > 16 ms (hover cards)",
+    ),
+    max(
+        "app_hover_hover_card_ms_p99",
+        8.4,
+        "a hover card is drawn within one frame (120 Hz)",
+    ),
 ];
 
 fn higher_is_better(metric: &str) -> bool {

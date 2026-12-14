@@ -88,6 +88,12 @@ pub struct Workspace {
     pub(crate) pending_preset: Option<model::settings::GroupPreset>,
     /// When each tab's current command started (long-command notifications).
     running_since: HashMap<TabId, std::time::Instant>,
+    /// Tab hover card: timing state, the tab under the pointer, the delay timer, and
+    /// the last preview lines (kept when the grid is busy).
+    pub(crate) hover: crate::hover_card::HoverState,
+    hovered_tab: Option<TabId>,
+    hover_timer: Option<gpui::Task<()>>,
+    pub(crate) hover_lines: (TabId, Vec<term::preview::PreviewLine>),
 }
 
 impl Workspace {
@@ -128,6 +134,10 @@ impl Workspace {
             settings_screen: None,
             pending_preset: None,
             running_since: HashMap::new(),
+            hover: Default::default(),
+            hovered_tab: None,
+            hover_timer: None,
+            hover_lines: (TabId(0), Vec::new()),
             _settings_observers: vec![
                 cx.observe_global::<Settings>(|ws, cx| {
                     ws.sync_max_shown(cx);
@@ -262,6 +272,53 @@ impl Workspace {
             }
         };
         self.terminals.insert(tab, terminal);
+    }
+
+    pub(crate) fn running_since(&self, tab: TabId) -> Option<std::time::Instant> {
+        self.running_since.get(&tab).copied()
+    }
+
+    /// The pointer entered or left a tab in the sidebar, rail or strip.
+    pub(crate) fn hover_tab(
+        &mut self,
+        tab: TabId,
+        hovered: bool,
+        anchor: crate::hover_card::Anchor,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::hover_card::HoverAction;
+        let now = std::time::Instant::now();
+        let action = if hovered {
+            self.hovered_tab = Some(tab);
+            let delay = std::time::Duration::from_millis(cx.global::<Settings>().tabs.preview_delay.millis());
+            self.hover.enter(tab, anchor, delay, now)
+        } else {
+            if self.hovered_tab == Some(tab) {
+                self.hovered_tab = None;
+            }
+            self.hover.leave(tab, now)
+        };
+        match action {
+            HoverAction::None => {}
+            HoverAction::Redraw => cx.notify(),
+            HoverAction::Wait(generation, delay) => {
+                self.hover_timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |ws, cx| {
+                        if ws.hover.elapsed(generation) == HoverAction::Redraw {
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+        }
+    }
+
+    /// A click, scroll or key press hides the hover card.
+    pub(crate) fn dismiss_hover(&mut self, cx: &mut Context<Self>) {
+        if self.hover.dismiss(self.hovered_tab) == crate::hover_card::HoverAction::Redraw {
+            cx.notify();
+        }
     }
 
     /// Notifies when a command that ran long enough finishes in a tab that isn't on screen.
@@ -808,6 +865,9 @@ impl Render for Workspace {
             )
             .children(crate::tab_menu::render(self, cx))
             .children(crate::palette::render(self, cx))
+            .children(crate::hover_card::render(self, window, cx))
+            .capture_key_down(cx.listener(|ws, _, _, cx| ws.dismiss_hover(cx)))
+            .capture_any_mouse_down(cx.listener(|ws, _, _, cx| ws.dismiss_hover(cx)))
             .when(Self::diagnostics_shown(cx), |root| {
                 let lines = self.diagnostic_lines(cx);
                 root.child(crate::diagnostics::overlay(&lines))

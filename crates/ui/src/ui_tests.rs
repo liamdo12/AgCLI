@@ -783,10 +783,16 @@ fn theme_cards_switch_the_palette(cx: &mut TestAppContext) {
     click(cx, "theme-light");
     cx.run_until_parked();
     assert_eq!(settings_now(cx).appearance.theme, "light");
-    assert!(!theme::palette().is_dark, "the light palette is in effect");
+    // The active palette is shared by every test running in this process, so check the
+    // palette the setting selects rather than the shared one.
+    let chosen = |cx: &mut VisualTestContext| {
+        let theme = settings_now(cx).appearance.theme;
+        crate::appearance::palette_for(&theme, true, &crate::store::data_dir())
+    };
+    assert!(!chosen(cx).is_dark, "the light palette is selected");
     click(cx, "theme-dark");
     cx.run_until_parked();
-    assert!(theme::palette().is_dark);
+    assert!(chosen(cx).is_dark);
 }
 
 #[gpui::test]
@@ -936,4 +942,91 @@ fn diagnostics_switch_shows_the_overlay(cx: &mut TestAppContext) {
         cx.try_global::<crate::diagnostics::DiagnosticsOverlay>()
             .is_some_and(|o| o.0)
     }));
+}
+
+fn hover_over(cx: &mut VisualTestContext, selector: String) {
+    let at = center_of(cx, selector);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn card_open(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("hover-card").is_some()
+}
+
+#[gpui::test]
+fn collapsed_groups_show_a_red_tab_count(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 3);
+    let ids = tab_ids(&ws, cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.apply(
+            Command::NewGroup {
+                tabs: vec![ids[0], ids[1]],
+                cwd: "/tmp".into(),
+            },
+            window,
+            cx,
+        )
+    });
+    let group = session(&ws, cx).groups[0].id;
+    ws.update_in(cx, |ws, window, cx| {
+        ws.set_group_collapsed(group, true, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(Box::leak(format!("group-count-{}", group.0).into_boxed_str()))
+            .is_some()
+    );
+    cx.simulate_keystrokes("cmd-b");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(Box::leak(
+            format!("rail-group-count-{}", group.0).into_boxed_str()
+        ))
+        .is_some(),
+        "the rail tile shows the count too"
+    );
+}
+
+#[gpui::test]
+fn hovering_a_tab_shows_its_card_after_the_delay(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 3);
+    let ids = tab_ids(&ws, cx);
+    hover_over(cx, format!("tab-{}", ids[1].0));
+    assert!(!card_open(cx), "not before the delay");
+    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(card_open(cx), "after the 0.5 s delay");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.hover.shown), Some(ids[1]));
+
+    // Moving to another tab switches the card at once.
+    hover_over(cx, format!("tab-{}", ids[2].0));
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.hover.shown),
+        Some(ids[2]),
+        "no second delay"
+    );
+    assert!(card_open(cx));
+
+    // Any key hides it.
+    cx.simulate_keystrokes("shift");
+    cx.simulate_keystrokes("a");
+    cx.run_until_parked();
+    assert!(!card_open(cx), "a key press hides the card");
+}
+
+#[gpui::test]
+fn hover_cards_can_be_turned_off(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    cx.update(|_, cx| {
+        let _ = crate::settings_watch::update(cx, |s| s.tabs.hover_preview = false);
+    });
+    cx.simulate_keystrokes("cmd-t");
+    cx.run_until_parked();
+    let ids = tab_ids(&ws, cx);
+    hover_over(cx, format!("tab-{}", ids[0].0));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1200));
+    cx.run_until_parked();
+    assert!(!card_open(cx));
 }

@@ -8,6 +8,7 @@ pub mod integration;
 pub mod links;
 pub mod osc;
 pub mod palette;
+pub mod preview;
 pub mod process;
 pub mod record;
 pub mod snapshot;

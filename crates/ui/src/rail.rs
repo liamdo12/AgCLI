@@ -92,34 +92,32 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                 }))
                 .child(letter)
                 .child(
-                    div()
+                    // The tab count as the red pill; a bell or error shows as a dot.
+                    crate::count_badge::count_badge(format!("rail-group-count-{}", id.0), signals.tabs)
+                        .debug_selector(move || format!("rail-group-count-{}", id.0))
                         .absolute()
                         .bottom(px(-4.))
                         .right(px(-4.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .px(px(3.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgb(if signals.error {
-                            theme::status::error()
-                        } else if signals.bell {
-                            theme::status::bell()
-                        } else {
-                            theme::bg::input()
-                        }))
                         .border_1()
-                        .border_color(rgb(theme::bg::sidebar()))
-                        .text_size(px(10.))
-                        .text_color(rgb(if signals.error || signals.bell {
-                            theme::GroupColorToken::CHIP_TEXT
-                        } else {
-                            theme::text::secondary()
-                        }))
-                        .child(signals.tabs.to_string()),
+                        .border_color(rgb(theme::bg::sidebar())),
                 )
+                .when(signals.error || signals.bell, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .right(px(-3.))
+                            .size(px(9.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(theme::bg::sidebar()))
+                            .bg(rgb(if signals.error {
+                                theme::status::error()
+                            } else {
+                                theme::status::bell()
+                            })),
+                    )
+                })
                 .into_any_element(),
         );
         if focused_group == Some(id) {
@@ -153,6 +151,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
         }
     }
 
+    let hover_cards = cx.global::<crate::settings::Settings>().tabs.hover_preview;
     for t in s.tabs.iter().filter(|t| t.group.is_none()) {
         let tab = t.id;
         let title = display_title(t);
@@ -171,7 +170,15 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                     theme::border::control()
                 }))
                 .hover(|st| st.bg(rgb(theme::selection::focused_tab())))
-                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                .aria_label(SharedString::from(title.clone()))
+                .aria_description(SharedString::from(crate::hover_card::describe(ws, tab, cx)))
+                .when(!hover_cards, |d| {
+                    d.tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                })
+                .on_hover(cx.listener(move |ws, hovered: &bool, window, cx| {
+                    let anchor = crate::hover_card::beside(theme::size::RAIL, window);
+                    ws.hover_tab(tab, *hovered, anchor, cx);
+                }))
                 .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(tab, window, cx)))
                 .child(icon_el(icon::PROMPT, status_colour(t.status), 16.))
                 .into_any_element(),

@@ -151,6 +151,7 @@ fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) -> usize {
                 replay.display().to_string(),
             ],
         ),
+        ("hover", vec!["--bench".into(), "hover".into()]),
         ("idle", vec!["--bench".into(), "idle".into()]),
     ];
     let mut skipped = 0;

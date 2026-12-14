@@ -149,6 +149,7 @@ pub(crate) fn render(
                 .flex()
                 .flex_col()
                 .overflow_y_scroll()
+                .on_scroll(cx.listener(|ws, _, _, cx| ws.dismiss_hover(cx)))
                 .children(list)
                 .child(end_drop_zone(cx)),
         )
@@ -258,15 +259,8 @@ fn group_header(
                 d.child(icon_el(icon::ERROR, theme::status::error(), 13.))
             })
             .child(
-                div()
-                    .px(px(5.))
-                    .rounded(px(4.))
-                    .bg(rgb(theme::bg::input()))
-                    .border_1()
-                    .border_color(rgb(theme::border::control()))
-                    .text_size(px(theme::size::UI_FONT_SMALL))
-                    .text_color(rgb(theme::text::muted()))
-                    .child(signals.tabs.to_string()),
+                crate::count_badge::count_badge(format!("group-count-{}", id.0), signals.tabs)
+                    .debug_selector(move || format!("group-count-{}", id.0)),
             )
     });
 
@@ -451,6 +445,12 @@ fn tab_row(
                 })
                 .cursor_pointer()
                 .group(row_group.clone())
+                .aria_label(SharedString::from(display_title(tab)))
+                .aria_description(SharedString::from(crate::hover_card::describe(workspace, id, cx)))
+                .on_hover(cx.listener(move |ws, hovered: &bool, window, cx| {
+                    let anchor = crate::hover_card::beside(crate::workspace::sidebar_width(cx), window);
+                    ws.hover_tab(id, *hovered, anchor, cx);
+                }))
                 .on_click(cx.listener(move |ws, event: &gpui::ClickEvent, window, cx| {
                     if event.modifiers().platform {
                         ws.show_tab_beside(id, window, cx);
