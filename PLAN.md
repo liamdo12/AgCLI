@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: **M7 implemented, waiting for your hand test and OK** (M0–M6 done). All gaps in §8 are closed. Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 in progress.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -365,3 +365,421 @@ Housekeeping (not product gaps): the git-ignored `build-cache/` folder left by t
 - [x] Fixed: macOS asked for Downloads access on every launch. Cause: the scripts signed the app ad-hoc, so each rebuild had a new identity and earlier approvals no longer applied; the access itself comes from the user's zsh startup (`~/Downloads/google-cloud-sdk/bin` on PATH). Both scripts now sign with the Apple Development certificate when one exists (`scripts/signing.sh`), so the identity is bundle id + certificate and one approval persists.
 - [x] Closing a tab asks first when it is running a program (⌘W, the sidebar ✕ and right-click → Close all go through the same check): "Close “tab”? It is running vim. Closing the tab stops it." with Close Tab / Cancel. Idle tabs close at once. Headless UI test covers ask, Cancel, Close Tab and the no-prompt idle case.
 
+
+---
+
+## 11. Settings + Claude Code + Tab bar + Performance (planned and approved 2026-12-14)
+
+Scope: the second brief (Parts A–D). Research: the Claude Code docs for the installed **2.1.345**
+(docs changelog is at 2.1.346), see `plans/reports/researcher-261214-0920-claude-code-docs.md`;
+the iTerm2/Alacritty/WezTerm/Ghostty/Zed survey, see `plans/reports/researcher-261214-0920-terminal-render-survey.md`;
+and the rendering spike below (§11.1). Milestones here are **P0–P12** so they don't clash with M0–M7.
+Plan mode was not used: the brief requires a code spike before the plan is final, and plan mode forbids running one.
+
+### 11.1 Rendering spike results (run first, 2026-12-14)
+
+Throwaway code: `spikes/render-bench/` (headless, real `TerminalCore` → PTY → reader → parser → snapshot)
+and branch `spike/frame-probe` (frame/stall probes inside the real app, 4 tabs streaming at once).
+Machine: Apple M4 Pro, 48 GB, built-in ProMotion display at 120 Hz. iTerm2 was run on the same files for comparison.
+
+| Measure | Result | Budget / comparison | Verdict |
+|---|---|---|---|
+| Parser alone (alacritty 0.26), dense / colour / unicode / scroll-region / sync-TUI | 182 / 238 / 196 / 207 / 286 MB/s | — | fast |
+| Grid lock held per 64 KB parse chunk | p99 0.45 ms, max 1.0 ms | renderer must never wait long | OK, keep mutex |
+| `cat` 100 MB through our PTY, 1 tab | **1.13 s** | iTerm2: **2.39 s** | 2.1× faster |
+| `yes \| head -n 10000000` | **6.6 s** | iTerm2: **10.1 s** | faster |
+| `cat` 100 MB in 4 tabs at once | 2.1 s (198 MB/s total) | — | OK |
+| UI-side snapshot of 4 busy tabs (lock wait + copy) | p50 0.8 ms, p99 2.0 ms, max 2.9 ms | — | OK |
+| Real app, 4 panels streaming (colour, sync-TUI, dense, unicode), window in front | **120 fps steady** (frame interval p50/p99 8.33/8.37 ms) | 60/120 Hz | ✅ |
+| Terminal paint work per frame (all 4 panels: snapshot + layout + shaping + paint) | p50 1.06 ms, **p99 1.2 ms**, max 6.4 ms | frame p99 ≤ 8 ms | ✅ (panels were 70×18) |
+| Main-thread stall (2 ms timer lateness = longest busy stretch) | p99 **1.9 ms**, steady-state max 7.4 ms; 25–45 ms once at launch and on window focus change | none > 16 ms | ⚠️ launch/focus spikes to fix in P0 |
+| Idle, 4 tabs, window in front | **0 frames**, no work | near zero | ✅ |
+| Scrollback 1,000,000 lines (alacritty storage) | **+2.5 GB RSS**; snapshot cost unchanged (0.12 ms) | bounded by cap | ❌ needs P8 |
+| Resize with 1M lines of history | **1.0 s** blocking the calling thread (today: the UI thread) | never freeze | ❌ needs P0 (move off UI) + P8 |
+| Window hidden behind others | macOS stops the display link: 0 frames, parsing continues (320% CPU across readers) | hidden tabs parse, never draw | ✅ correct |
+| Inactive (unfocused) window | GPUI caps it at 30 fps (33 ms) | — | policy question Q2 |
+
+Conclusions that shape the plan:
+1. The pipeline shape we already have (reader thread parses into the grid; the UI thread takes a short lock and copies only the visible rows) meets the budgets, so we keep it. No double buffer is needed (measured lock wait p99 0.08–0.24 ms).
+2. Frame cost is far under budget at small panel sizes. The open risk is per-glyph paint cost on a **maximised** window, where 4 panels hold about 4× more cells. Linear projection: about 5 ms p99, still under 8 ms. P0 measures it for real.
+3. The real problems are **scrollback memory** and **reflow**: alacritty keeps 24-byte cells × full width for every history row. P8 fixes it with a two-tier history.
+4. DEC 2026 is already handled by vte 0.15's `Processor` (buffers ≤ 2 MiB, 150 ms timeout), and alacritty answers DECRQM `?2026$p` with "supported (reset)", so Claude Code will turn synchronized output on with us.
+
+### 11.2 Decisions (options → choice → why)
+
+**E1. Settings model.**
+- Options:
+  - (a) Keep the flat struct in `ui`.
+  - (b) A nested, versioned `Settings` in `model` with per-section structs, `schemars` schema, and a migration chain over `serde_json::Value`.
+  - (c) A key/value store with descriptors only.
+- **Choice: (b).** It's typed, testable without GPUI, and the schema comes for free.
+- The file goes from the v1 flat layout (no `version`) to `version: 2`, with sections (`general`, `appearance`, `tabs`, `keyboard`, `notifications`, `claude`, `advanced`). `migrate(Value) -> Value` runs v1 → v2 → … ; each step has a fixture test.
+- Writes merge our values into the original JSON `Value`, so unknown keys from a newer version and the key order survive (`serde_json` `preserve_order`).
+- An invalid file: keep the last good settings, show a banner with the message plus line and column (from `serde_json::Error::line()/column()`), and **block auto-save** until the file parses or the user picks Reset.
+- Our own writes are recognised by content hash, so the watcher doesn't treat them as user edits.
+
+**E2. Settings UI.**
+- Options:
+  - (a) Hand-built pages.
+  - (b) A static **descriptor table** (`SettingDescriptor { id, section, label, description, keywords, control }`) drives rows, search, the export/import labels ("Font size: 13 → 14") and reset.
+  - (c) Generate the UI from the JSON schema.
+- **Choice: (b).** One source of truth for labels, used by search and by the import diff. The schema is too weak for UI hints.
+- Reusable GPUI components in `ui/src/settings_ui/controls.rs`: `Switch`, `Segmented`, `Dropdown`, `Stepper`, `Slider`, `ThumbnailPicker`, `KeyRecorder`, `SettingRow`, `Card`.
+- Search reuses the accent-insensitive `fuzzy::fold`.
+- Auto-save: a change updates the `Settings` global at once (all tabs re-render next frame), and the file is written after 300 ms of quiet by an atomic temp-file + rename on the background executor. The toast reads "Saved, applied to N open tabs".
+
+**E3. Key recorder and conflicts.**
+- The recorder captures the next keystroke (GPUI `on_key_down` with focus, capture phase) and shows it as ⌘⇧K.
+- Our conflicts: the same keystroke in the same or a parent context in our keymap.
+- Reserved keys:
+  - Ours: ⌘Q, ⌘, , ⌘W.
+  - Keys that must reach the shell: ⌃C, ⌃D, ⌃Z, ⌃\, plain letters.
+  - Claude Code's reserved list: Ctrl+C/D/M/[/I/H, Caps Lock.
+- Cross-app conflicts: a Claude binding whose key our *Terminal-context* keymap captures never reaches Claude. Warn on both sides, and offer "remove from AgCLI" or "pick another key".
+- Claude `cmd+…` bindings only work if we report Super through the kitty protocol (B1), so we show that hint.
+
+**E4. Detecting a claude tab and the status priority.**
+- Sources, cheapest first:
+  - (1) The foreground process (`tcgetpgrp` → `proc_pidpath` name, plus `KERN_PROCARGS2` argv for `node …/claude`). Polled with the existing 250 ms poll, only while a foreground job exists. This gives the **badge**.
+  - (2) **OSC 7501** reports, for any app. These give the **status**.
+  - (3) Hook events when the integration is connected. These give the **detail** (panel), and status when 7501 is absent.
+- Status priority per tab:
+  - blocked/needs-you > error > bell > working/running > done > idle.
+  - Matches iTerm2's order, plus our bell.
+  - Within one source, the newest event wins.
+  - A 7501 record clears on process exit or OSC 133;A, as the spec says.
+- We answer the `OSC 7501;?` query (`states=idle,working,done,blocked,error,clear`).
+- We also reply to DA1, as alacritty already does, so the query/DA ordering trick works.
+
+**E5. Integration transport.**
+- Options:
+  - (a) `http` hooks to a local port.
+  - (b) **Command hooks running our small bundled binary `agcli-bridge`, which writes one datagram to a per-app Unix socket.**
+  - (c) Write to the tty. Not possible: hooks have no tty.
+- **Choice: (b).**
+  - `SessionStart` cannot be an http hook anyway.
+  - Org policy `allowedHttpHookUrls` and the Bash sandbox can block http.
+  - No port to pick or clash over.
+  - The socket file is owner-only (0600) in our data dir, so only the user's processes can write to it.
+- Every PTY gets `VTT_SOCKET=<path>` and `VTT_TAB_ID=<tab id>`. Claude Code inherits them and passes them to its hooks.
+- The bridge sends `{tab_id, event, payload}`. The app matches it by `VTT_TAB_ID` first, then by `session_id` (from the status line and the hooks) for sessions re-attached elsewhere.
+- Status line: `agcli-bridge statusline --then '<previous command>'` forwards stdin JSON, then runs the previous command with the same stdin and prints its output byte for byte.
+
+**E6. Editing Claude Code's files safely.**
+- `claude_config` module:
+  - Resolve the config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
+  - Read the file as an order-preserving `Value`.
+  - Build the edited `Value` touching only our key paths, then a unified diff (`similar`) of before/after for the preview.
+- Write:
+  - Back up the exact bytes to our data dir: `claude-backups/<timestamp>/<file>` (keep the last 20).
+  - Write the temp file and rename it.
+  - Re-read to confirm the change took effect. A user `ConfigChange` hook can block the reload.
+- A **ledger** (`claude-ledger.json`) records, for each touched key path, the previous value (or "absent") and the value we wrote.
+- **Remove / Undo:**
+  - If the file still hashes to what we wrote, restore the backup bytes verbatim, so it's byte-identical.
+  - Otherwise revert only the ledger paths whose current value still equals ours. Report any the user has changed since, and leave those alone.
+- Indentation is detected from the file and kept.
+- Project/managed settings:
+  - Read the managed file (`/Library/Application Support/ClaudeCode/managed-settings.json` + `.d/`) and the claude tab's project `.claude/settings{,.local}.json`.
+  - Show "Overridden by project/managed settings" on the affected rows. Never write those files.
+
+**E7. Hooks must stay observe-only and harmless.**
+- Command hooks with `"async": true`: they can't block and have no decision.
+- The bridge:
+  - exits 0 always and prints nothing;
+  - gives up after 100 ms connect + 100 ms write;
+  - exits at once if `VTT_SOCKET` is unset (claude running in another terminal) or the socket is gone (AgCLI quit).
+- Measured target: < 5 ms per hook run. P9 has a test that runs every hook with AgCLI closed and checks exit 0, no output, < 50 ms.
+- `SessionEnd` gets 1.5 s total from Claude Code; we use 0.2 s.
+
+**E8. Transcripts.**
+- A background thread per active session tails `transcript_path` from a saved offset (never re-reads).
+- A `TranscriptAdapter` is chosen by the Claude Code `version` from the status line / hooks; the supported versions are listed.
+- Each line is parsed into `Option<TurnItem>` defensively. A shape mismatch disables only that feature for the session and shows "Not available for this Claude Code version".
+- Used only for thinking text and the context split (marked "estimated"). Totals come from the status line.
+- Nothing leaves the machine. No network code exists in these modules, which the review checks.
+
+**E9. Panel performance.**
+- Events go into a per-session `ClaudeState` on a background task. The panel view reads a snapshot on a ≤ 10 Hz timer, and only when the state is dirty. Intermediate states are dropped.
+- The timeline uses GPUI `list` (virtualized, variable height) and keeps the last N turns (default 50) in memory. Older turns reload from the transcript on scroll.
+- The panel is its own cached view, so terminal frames never wait for it.
+
+**E10. Tab bar: one model, two views.**
+- Tabs/groups/order/focus/shown already live in `model::Session`.
+- `tabs.position` picks `Sidebar` (existing) or the new `TabStrip` view. Switching only changes which view the workspace renders, so no state moves.
+- `sidebar_collapsed` stays in the window session, so it comes back on switching back.
+- Strip sizing: width = clamp(available / n, 76, 200). If n × 76 > available, it becomes a horizontal scroll area with ◀ ▶ buttons and wheel scrolling, and the focused tab is scrolled into view.
+- **Hover preview:**
+  - Workspace keeps a `HoverCard { tab, anchor, phase: Waiting|Open }`, with a delay timer.
+  - While a card is open ("warm"), hovering another tab switches it at once.
+  - It closes on click, scroll, key, menu/dialog open, or pointer leave.
+  - The output lines come from `TerminalCore::preview_lines(6)`, which uses `try_lock`: on contention it reuses the last cached lines, so the parser is never blocked. It copies only the last 6 non-empty rows of the visible screen.
+  - Rendered with `deferred(anchored(...))`, flipped or shifted to stay in the window, `occlude`d, and with no focus handle.
+
+**E11. Config export/import.**
+- One JSON file (`.vttconfig`) with integer `formatVersion` (see §11.5).
+- The diff flattens both sides to `path → value` and labels each row from the descriptor table. Unknown paths go in "From a newer version, will be skipped".
+- **Merge** = apply the differing values of the checked sections. **Replace** = the checked sections become defaults overlaid with the file.
+- Conflicts:
+  - An imported shortcut already bound to another action: the imported one wins and the other loses it, shown in the list.
+  - A preset name that already exists: renamed "Name (imported)" in Merge, replaced in Replace.
+- The whole file is validated (size ≤ 5 MB, schema, value ranges) before the preview. The apply builds the new state in memory and commits all files only when everything is valid.
+- Back up first to `import-backups/<timestamp>/`. Undo restores those exact bytes.
+- Secrets are scrubbed on export and import:
+  - key names matching `token|secret|password|passwd|api[_-]?key|auth|credential|bearer|cookie`;
+  - values matching known prefixes (`sk-`, `ghp_`, `xox`, `AKIA`, JWT `eyJ…`) or long high-entropy strings.
+  - Environment variables are never read.
+
+**E12. Rendering pipeline for long sessions.**
+- Keep the reader-thread parse + short-lock visible-row snapshot (spike).
+- Changes:
+  - Cap one locked parse slice at 256 KB, so the lock hold stays ≤ ~1.5 ms under floods.
+  - Move `resize` (reflow) to the reader thread, so the UI never reflows.
+  - Each panel's `TerminalView` becomes a GPUI **cached view**, so an unchanged panel reuses last frame's output: idle panels cost nothing while a neighbour streams.
+  - Keep GPUI's `LineLayoutCache`, which caches shaping by row content, so scrolled rows hit the cache.
+- Glyph atlas, instanced quads and draw-call batching are GPUI's own: a shared per-font atlas, and sprites batched per texture. We don't write our own unless P0's maximised-window run misses the budget (fallback in §11.7).
+- Frame pacing is GPUI's CADisplayLink: 120 Hz verified, one frame per vsync, only when notified.
+- Backpressure: the reader blocks on `read` while the parser works, so the kernel PTY buffer (about 16 KB to 64 KB) throttles the child. No queue grows in memory.
+
+### 11.3 Differences between the brief and the current Claude Code docs (2.1.345)
+
+| Brief says | Docs say | How we handle it |
+|---|---|---|
+| `http` hooks for all events | `SessionStart` (and `Setup`) accept only `command`/`mcp_tool` hooks | Command hooks via `agcli-bridge` for all events (E5) |
+| Hooks "short timeouts" | Default 600 s; async hooks have **no** enforced timeout | `async: true` + our own 200 ms limit inside the bridge; we also set `timeout: 5` |
+| OSC 7501 "working / waiting / done" | Spec states: `idle, working, done, blocked(kind=permission\|question\|auth), error, clear`; Claude Code's exact usage is undocumented | Support the full spec; map blocked → "Needs you". P7 starts with a PTY capture of real claude output to confirm |
+| Desktop notifications via OSC 9/777 | Under `preferredNotifChannel: auto`, an unknown terminal gets **no** notification from Claude Code | We notify from OSC 7501 `blocked`/`done` and BEL with no setup. Optionally, Integration setup can set `preferredNotifChannel: "iterm2"` (sends OSC 9) — see Q3 |
+| Status line has 5 h/7 d limits | Only for claude.ai subscribers or gateways, after the first response, each window optional | Hide missing bars with "Not reported for this account" |
+| `used_percentage` = context % | Since 2.1.336 it's measured against the **auto-compact** window | Label as "until auto-compact"; also show raw tokens / window size |
+| Output style picker | `/output-style` writes **project-local** settings; style files load **at startup** | We write `outputStyle` to user settings and say "takes effect in new sessions"; show a project override if one exists |
+| Theme sync applies live | The themes folder is watched only if it existed when claude started | If we create `themes/`, tell the user running sessions need one restart |
+| Keybindings with ⌘ | `cmd` is only seen if the terminal reports Super (kitty protocol / modifyOtherKeys) | B1 implements kitty keyboard flags including Super |
+| Claude Code mod for the panel | Only **mods** (v2.1.287+, unsandboxed, can be blocked by org policy) can draw UI | B5 stays brainstorm-only |
+| Hooks run whenever claude runs | No settings-file hook or status line runs until **workspace trust** is accepted | Integration status shows "Waiting for workspace trust" if a claude tab has no events yet |
+| Synchronized output "Claude Code checks for it" | It probes at startup (DECRQM assumed), and uses it in both renderers | alacritty answers DECRQM 2026; P0's replay test checks a real capture |
+
+### 11.4 Modules, files and main types
+
+New crates:
+- `crates/bench`: the headless suite (from the spike) and results compare. Run with `cargo xbench` (an alias in `.cargo/config.toml`).
+- `crates/bridge`: the `agcli-bridge` binary, tiny with no GPUI; it is copied into `AgCLI.app/Contents/MacOS/`.
+- `crates/claude`: no GPUI.
+  - `config.rs`: `ClaudePaths`, read/patch/diff/backup/ledger.
+  - `settings_layers.rs`: the user/project/managed view.
+  - `statusline.rs`: typed `StatusLine` with all-optional fields.
+  - `hooks.rs`: `HookEvent`.
+  - `transcript/`: `TranscriptAdapter` trait, `v2_1` adapter, tailer.
+  - `theme_sync.rs`, `keybindings.rs`: Claude file model, validation, reserved keys.
+  - `state.rs`: `ClaudeState`, a per-session reducer.
+
+Changed and new modules:
+- `model`:
+  - `settings/{mod,schema,migrate,descriptors}.rs`: `Settings`, section structs, `SettingDescriptor`, `migrate`.
+  - `vttconfig.rs`: `VttConfig`, `Section`, `ImportPlan`, `Change`, `Conflict`, `scrub_secrets`.
+  - `presets.rs`: `GroupPreset`.
+- `term`:
+  - `core.rs`: slice-capped parse, resize on the reader thread, `preview_lines`, kitty keyboard config, recorder hook (`VTT_RECORD`).
+  - `osc.rs`: OSC 7501, 9, 777 parsing; the 7501 query reply.
+  - `program_status.rs`: 7501 records, priority.
+  - `history/`: P8, `CompactHistory` (logical lines, style runs, zstd blocks, disk spill), `HistoryIndex`, `search.rs`.
+  - `input.rs`: kitty keyboard encoding.
+- `ui`:
+  - `settings_ui/`: `mod.rs` (screen), `controls.rs`, one file per section.
+  - `tab_strip.rs`, `hover_card.rs`, `count_badge.rs`.
+  - `diagnostics.rs`: overlay with FPS, frame graph, parse MB/s, dirty rows, atlas use, memory per tab.
+  - `claude_panel/`: `mod.rs`, `timeline.rs`, `sections.rs`.
+  - `claude_settings.rs`, `import_export.rs`, `key_recorder.rs`, `notify.rs` (OSC 9/777 → notifications, click-to-tab).
+  - `settings.rs` moves into `model`, and `ui` keeps the GPUI global wrapper.
+- `app`: a `--bench <scenario>` mode, and the `.vttconfig` document type in `Info.plist.in` (`CFBundleDocumentTypes`, `UTExportedTypeDeclarations`).
+
+### 11.5 `.vttconfig` format
+
+```json
+{
+  "format": "vttconfig",
+  "formatVersion": 1,
+  "appVersion": "0.2.0",
+  "exportedAt": "2026-12-14T09:20:00+07:00",
+  "machine": "",
+  "sections": {
+    "settings":     { "general": { "onLaunch": "restore" }, "appearance": { "fontSize": 14 } },
+    "keymap":       [ { "context": "Workspace", "bindings": { "cmd-t": "workspace::NewTab" } } ],
+    "themes":       { "Nord": { "base": "dark", "colors": { "accent": "#88C0D0" } } },
+    "groupPresets": [ { "name": "Backend", "color": "green", "folder": "~/Work/api" } ],
+    "claudePanel":  { "position": "right", "sections": ["context", "timeline", "usage"] },
+    "claudeFiles":  { "themes/agcli.json": { "base": "dark", "overrides": {} }, "keybindings.json": { "bindings": [] } },
+    "layout":       { "groups": [], "tabs": [], "shown": [] }
+  }
+}
+```
+Rules:
+- `formatVersion` is an integer and changes only for incompatible changes. A reader accepts files with `formatVersion ≤` its own. A newer one is refused with "This file was made by a newer AgCLI (format N). Update AgCLI to import it."
+- Additive changes keep the version, and readers skip unknown keys (listed in the preview).
+- `machine` is empty by default; the export dialog has an optional field for a label.
+- Paths under the home folder are written as `~/…`.
+
+### 11.6 New dependencies
+
+| Crate | Version | Why |
+|---|---|---|
+| `schemars` | 1.2.3 | `settings.schema.json` |
+| `similar` | 3.3.0 | diff previews (Claude files, import) |
+| `zstd` | 0.14.5 | compressed history blocks (P8) |
+| `base64` | 0.23.1 | OSC 7501 `title`/`msg` |
+| `serde_json` feature `preserve_order` | (existing 1.0.157) | keep key order when editing JSON |
+
+No network crates. Each one is checked with `cargo tree` for surprises when added.
+
+### 11.7 Risks and de-risking
+
+| Risk | De-risk |
+|---|---|
+| Per-glyph paint cost on a maximised window (4 big panels) | P0 runs the bench at maximised size first. Fallback: skip shaping for plain-ASCII runs by painting cached glyphs per cell, and cache `ShapedLine` per row hash across frames |
+| Launch / focus-change main-thread spikes (25–45 ms) | P0 profiles them with signposts (likely font loading and the first shaping); preload fonts and shape on startup |
+| alacritty has no hook for rows leaving history | P8 spike first: (a) the no-fork route, keeping alacritty history at 2H and moving its oldest H rows to our store with `update_history` (cost measured); (b) if too slow, vendor `alacritty_terminal` with a one-function hook (pinned, Apache-2.0) |
+| OSC 7501 usage by Claude Code undocumented | P7 starts with a PTY capture of `claude` under a temp `CLAUDE_CONFIG_DIR`, answering `7501;?` |
+| Transcript format changes | Version-gated adapter; unknown → hide; fixture tests of real transcript lines (anonymised) |
+| Hook timeouts / errors visible to the user | async + bridge self-limit; P9 test with the app closed; `claude --debug` log check |
+| Notification permission denied | `notify.rs` already checks; Settings shows "Allow in System Settings" |
+| tmux passthrough | Support `ESC P tmux; … ESC \` unwrapping for OSC 9/777/8; document that 7501 under tmux goes through tmux, not us |
+| GPUI frame scheduling (inactive windows 30 fps) | Product choice, Q2 |
+| Hover card layering | `deferred` + `occlude`; tested with the palette and menus open (it must hide) |
+| Writing to `~/.claude` | Every milestone that writes runs first against a temp `CLAUDE_CONFIG_DIR`; you see the diff for your real file before any write |
+
+### 11.8 Performance budgets, benchmark suite and re-measuring
+
+Budgets are the brief's C5 list, measured at 120 Hz and also reported at 60 Hz (by switching the display to 60 Hz):
+- frame p99 ≤ 8 ms with 4 tabs streaming;
+- no main-thread stall > 16 ms;
+- key-to-PTY p99 < 10 ms; key-to-pixel p99 < 25 ms under load;
+- `cat` 100 MB about as fast as iTerm2 (baseline 2.39 s) with the window responsive;
+- 1M-line history within 10% of a fresh tab;
+- memory bounded by the cap and flat after output stops over 1 h of replay;
+- idle: 0 frames;
+- hover card within 1 frame of its delay, with no dropped frames.
+
+Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
+- **Headless:** vtebench-style throughput (dense, scrolling region, unicode, colour), `cat` 100 MB, `yes | head -n 10000000`, 4-tab contention, 1M-line snapshot / scroll-to-top / search, resize storm, memory per tab.
+- **In-app** (signposts + probes in an always-compiled, off-by-default diagnostics layer):
+  - 4-panel streaming at the window's size and at maximised size;
+  - replay of recorded Claude Code sessions (classic + fullscreen, with sync output) at 1× and max speed into 1 and 4 tabs;
+  - vertical ↔ horizontal switching during output;
+  - resize storm;
+  - synthetic key presses timed to PTY write (key-to-PTY) and to the first frame showing the echo (key-to-pixel);
+  - hover card timing.
+- Output is `bench/results/<date>.json` (p50/p95/p99, dropped frames, stalls, latency, memory, CPU), compared with the previous baseline. The run fails if a budget is missed or a metric regresses > 10%.
+- The replay format (`.vttrec`) is a header (cols, rows, Claude Code version, renderer) plus `(delta_µs: u32, len: u32, bytes)` records, zstd-compressed. Fixtures are in `bench/fixtures/`.
+- Every milestone's "done" includes a full suite run, with numbers in its summary.
+
+### 11.9 Milestones (each ends with build, clippy, tests, `cargo xbench`, `--bench all`, a launch, ticked boxes, a commit and a summary; then I wait for your OK)
+
+#### P0: Benchmark harness, pipeline hardening, diagnostics
+- [ ] `crates/bench` from the spike; `cargo xbench`; results JSON + baseline compare
+- [ ] Always-built diagnostics layer: frame/stall probes, signposts (`os_signpost` via FFI), ⌥⌘D overlay (FPS, frame graph, parse MB/s, dirty rows/frame, memory per tab)
+- [ ] `--bench` app mode: scripted 4-tab workloads, a window at the given size, synthetic keys for latency, then quit and write JSON
+- [ ] `VTT_RECORD=<file>` recorder in the reader thread; `.vttrec` player; synthetic fixtures now, and **your** recorded Claude Code sessions (classic + fullscreen) added when you run them (hand step, Q4)
+- [ ] Parse slices capped at 256 KB per lock; resize/reflow moved to the reader thread
+- [ ] `TerminalView` as a cached view; fix the launch/focus stall spikes
+- Files: `crates/bench/*`, `crates/term/src/core.rs`, `crates/ui/src/{diagnostics,terminal_element,terminal_view}.rs`, `crates/app/src/main.rs`
+- Tests: recorder round-trip; slice cap keeps the lock ≤ 2 ms on a 100 MB flood; resize doesn't touch the UI thread (stall probe in the bench)
+- **Done when:**
+  - `cargo xbench` and `--bench all` pass every C5 budget at window and maximised size;
+  - ⌥⌘D shows live numbers;
+  - you can type while `cat` of the 100 MB file runs.
+
+#### P1: Settings model
+- [ ] `model::settings` (nested, `version: 2`), defaults, ranges, `migrate` v1 → v2, descriptors table, `settings.schema.json` generated by a test-guarded `cargo xtask`-style bin
+- [ ] Order-preserving merge-write; invalid-file handling (keep last good, block writes, line/column), hot reload kept
+- Tests: defaults; round-trip; v1 → v2 migration from your real file shape; an invalid file loses nothing; unknown keys survive a write; schema up to date
+- **Done when:** your current `settings.json` migrates on first launch with a `.v1.bak` copy, and breaking the file shows a banner naming the line without overwriting it.
+
+#### P2: Settings screen shell + General + Appearance
+- [ ] ⌘, / ⚙ / app menu open Settings in the tab area; "Back to terminal"; left column with search + sections + "Open settings.json"
+- [ ] Controls library; auto-save with the "Saved, applied to N open tabs" toast
+- [ ] General (default shell from `/etc/shells`, login shell, new-tab folder, on launch, confirm close, update checks per Q1)
+- [ ] Appearance: live preview terminal, theme cards (Dark / **Light** / Match macOS; a new light palette in `theme`), font, size 9–24, line spacing 1.0–2.0, ligatures, cursor shape, blink (off under Reduce motion), user themes from `themes/*.json`
+- Tests: headless UI (search filters rows, every control writes the right key, the preview updates); light-theme contrast tests
+- **Done when:** changing font size or theme in Settings changes every open tab at once and survives a restart.
+
+#### P3: Remaining sections
+- [ ] Tabs & groups: Tab bar card (position pictures, preview on/off, show output, delay), most-on-screen thumbnails, ⌘T placement, status icons, sidebar width 220–400, start collapsed, group presets editor
+- [ ] Keyboard: Option as Meta, Secure Keyboard Entry, shortcut list + `KeyRecorder` + conflicts + reserved keys (writes the user `keymap.json`)
+- [ ] Notifications: bell, Dock bounce, long command (5–300 s), attention icons on collapsed groups
+- [ ] Advanced: scrollback presets + memory cap (cap enforced in P8; until then the value is saved and shown as "applies after the scrollback update"), TERM, shell integration, diagnostics toggle, file Open/Reveal, Reset all (keeps tabs)
+- Tests: key recorder conflicts and reserved keys; long-command notification timing (model test); Reset keeps the session
+- **Done when:** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
+
+#### P4: D1 + D2, count badges and hover previews (sidebar + rail)
+- [ ] Red pill (#CF2F37, white bold; contrast checked ≥ 4.5:1) on collapsed group headers and rail tiles, with the accessible label "4 tabs"
+- [ ] Hover card (delay, warm switching, placement and flipping, hide rules, contents, "show output" off mode); `preview_lines` with `try_lock`
+- Tests: contrast; card timing state machine (model test); headless hover → card shows, moving switches instantly, click/scroll/key hides; preview never blocks (contention test)
+- **Done when:** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
+
+#### P5: D3, horizontal tab strip
+- [ ] `TabStrip` under the title bar: group chips (collapse, red count, attention mark), underlines, divider, ungrouped tabs, +, search
+- [ ] Shrink 200 → 76 px, then scroll with arrows and wheel, keeping the focused tab in view
+- [ ] Drag and drop (reorder, into/out of groups, onto a chip, reorder groups); right-click chip → group menu; hover cards below tabs
+- [ ] Live switching, keeping sidebar collapsed state; collapse button hidden in horizontal mode
+- Tests: width/overflow math (model); drag cases reuse `TabDrop`; headless switch during output keeps the session identical
+- **Done when:** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
+
+#### P6: D4, export/import
+- [ ] `VttConfig` writer/reader, scrubbing, the export dialog (sections with size, file name, native save panel, a note on what's never included)
+- [ ] Import: open from Settings / double-click / drop; header info; Merge/Replace; per-section summary and expandable change list; conflicts; newer-version keys; refusing a newer `formatVersion`
+- [ ] Backup → apply all-or-nothing → "Imported N sections" with Undo, plus "Undo last import" in Advanced; Claude files go through the E6 flow
+- Tests: round-trip identity; merge vs replace; conflicts; unknown keys skipped; newer version refused; secrets never exported (fixtures with fake tokens); malformed/hostile files change nothing; undo exact
+- **Done when:** exporting, resetting all settings and importing gives back the same settings, shortcuts, themes and presets, and undo restores the state from before the import.
+
+#### P7: B1, Claude detection and terminal-level support
+- [ ] First: a PTY capture of real `claude` (temp `CLAUDE_CONFIG_DIR`) to record which 7501 states, DECRQM and kitty queries it sends; written into this plan
+- [ ] Foreground process + argv detection → Claude badge
+- [ ] OSC 7501 parser + records + query reply + status priority; OSC 9 / 777 / BEL → notifications when the tab is off screen; clicking a notification shows that tab
+- [ ] Kitty keyboard protocol (flags push/pop/query, Shift+Enter, Super), tmux `allow-passthrough` unwrapping
+- [ ] OSC 8 hyperlinks and Cmd-click on file paths (open in the default app, `file:line` → `$EDITOR` if set)
+- Tests: 7501 parser against the spec's limits and bad input; priority table; kitty encoding table; OSC 8 spans; notifications only for hidden tabs
+- **Done when:** with no integration set up, a claude tab shows working / needs you / done in the sidebar, and a hidden claude tab that needs you posts a notification that opens it.
+
+#### P8: Scrollback at scale (C3)
+- [ ] Spike: capturing rows that leave history (no fork vs vendoring), with numbers
+- [ ] `CompactHistory`: logical lines + style runs, about 100 bytes per line; zstd blocks past the memory cap spill to a per-tab temp file (deleted on close)
+- [ ] Scrolling past alacritty's window reads from the store; selection and copy across both tiers run off-thread
+- [ ] Background incremental reflow (visible rows first); ⌘F search on a background thread, streaming and cancellable
+- [ ] Large paste: chunked writes off the main thread, bracketed paste, a cancel bar for pastes > 1 MB
+- Tests: store round-trip (styles, wide characters, wrapped lines); memory cap honoured; reflow correctness vs alacritty; search finds matches in both tiers; cancel works
+- **Done when:** 1M lines use ≤ the cap (default 256 MB per tab, Q6), scrolling to the top, ⌘F and resizing never freeze, and the 1M-line budget holds.
+
+#### P9: B2, integration setup
+- [ ] `agcli-bridge` (hook + statusline modes), bundled in the app; per-app socket listener; event → tab matching
+- [ ] Settings › Claude Code › Integration card: status (Not set up / Connected / Needs update / Waiting for workspace trust), Set up (diff preview → backup → write → verify), Remove (exact restore)
+- [ ] First run against a temp `CLAUDE_CONFIG_DIR`; then show you the diff for your real file before writing it
+- Tests: patch/ledger/remove property tests (random user edits in between); byte-identical restore; bridge with the app closed: exit 0, no output, < 50 ms; statusline chaining passes the output through unchanged
+- **Done when:** Set up then Remove leaves your `settings.json` byte-identical to the backup, and quitting AgCLI mid-session causes no hook errors in claude.
+
+#### P10: B3, Claude panel
+- [ ] Panel (right / bottom / off, 360 px, ⇧⌘J, title-bar button, auto-open) with a header (model, effort, activity, session name, ⚙, ✕)
+- [ ] Sections: Context (status-line totals, estimated split, /compact nudge), Thinking & tools (virtualized timeline, bounded turns, lazy older turns), Usage & limits, Tools, Skills & MCP, Subagents
+- [ ] Settings: position, auto-open, section order/visibility (up/down + drag), thinking mode, inputs/results, context and usage warnings, notify, ctx badge, status bar item, privacy note
+- [ ] Transcript tailer + adapter; ≤ 10 Hz redraws
+- Tests: `ClaudeState` reducer from recorded hook/statusline fixtures; adapter rejects unknown shapes (shows "not available"); timeline virtualization (only visible items built); redraw limiter
+- **Done when:** in a real session the panel's context %, cost and limits match `/context` and `/usage`, and the replay bench with the panel open still passes.
+
+#### P11: B4, Claude Code appearance and keys
+- [ ] Theme sync (palette → tokens, `themes/agcli-<theme>.json`, `theme: custom:…`, re-sync on our theme change if turned on)
+- [ ] Spinner verbs (append/replace) + tips on/off; output style picker + "New style…" template; renderer (`tui`), mouse, scroll speed; `maxProseWidth`
+- [ ] Keybindings editor for `keybindings.json` with the recorder, reserved keys and conflicts vs our shortcuts
+- [ ] Every write goes through E6; project/managed overrides are shown, not overwritten
+- Tests: generated theme validates against the token list; keybindings round-trip and validation; override detection
+- **Done when:** the synced theme appears in `/theme`, and a keybinding edit works in a running claude session.
+
+#### P12: B5 (brainstorm only)
+- [ ] A written trade-off note on a Claude Code mod showing a compact panel (permissions, version ≥ 2.1.287, org blocking, maintenance). No code without your go-ahead.
+
+### 11.10 Answered questions (2026-12-14)
+
+1. **Updates:** the code is pushed to `github.com/liamdo12/AgCLI` (public), and releases are published as **GitHub Releases** there. "Check for updates automatically" (P2) asks the public Releases API (`/repos/liamdo12/AgCLI/releases/latest`, no token, at most once a day) and compares versions. If a newer version exists, it shows a notice with a link to the release page and never downloads anything by itself. `scripts/release.sh` builds the universal bundle, zips it and creates the release with `gh`. Until a Developer ID certificate exists, release builds are signed with the development certificate, and the release notes say so (macOS Gatekeeper will warn on other Macs).
+2. **Unfocused windows:** keep GPUI's 30 fps. Budgets are measured on the focused window.
+3. **Notifications:** yes. Integration setup also offers `preferredNotifChannel: "iterm2"` in the diff (undoable).
+4. **Replay recordings:** yes, recorded locally and kept out of git. **In-app benchmarks need a visible window in front** (macOS stops drawing hidden windows), so they can't run on another desktop without taking it over. Before every in-app benchmark run I say so first and say how long it takes (about 1–3 min). Headless benchmarks need no screen.
+5. **Machine label:** empty by default.
+6. **Memory cap:** 256 MB per tab.
+7. **Vendoring `alacritty_terminal`:** allowed if P8's spike needs it.
