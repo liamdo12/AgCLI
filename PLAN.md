@@ -775,7 +775,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - Secure Keyboard Entry, now a saved setting kept in step with the app menu item.
   - Shortcut list with every AgCLI shortcut, its keys (⌘⇧ symbols), Change and Reset:
     - Change records the next key press through a keystroke interceptor, so the key never runs its old action.
-    - Reserved keys are refused with the reason: ⌘Q, ⌘, , ⌃C/⌃D/⌃Z/⌃\\/⌃[/⌃M/⌃I/⌃H, and keys without ⌘/⌃/⌥.
+    - Reserved keys are refused with the reason: ⌘Q, ⌘, , ⌃C/⌃D/⌃Z/⌃\/⌃[/⌃M/⌃I/⌃H, and keys without ⌘/⌃/⌥.
     - Conflicts are refused with the other action's name: same context, or global vs. context.
     - Changes are written atomically to the user `keymap.json` and rebound at once.
 - [x] **Notifications**: bell in a hidden tab, Dock bounce (now a switch), "long command finished" for hidden tabs (5–300 s, with exit code and duration in the title), attention icons on collapsed groups (sidebar and rail).
