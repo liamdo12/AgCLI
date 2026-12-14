@@ -14,7 +14,7 @@ pub mod snapshot;
 pub mod spawn;
 pub mod status;
 
-pub use crate::core::{CoreStats, TermEvent, TermSize, TerminalCore, TerminalTerm};
+pub use crate::core::{CoreStats, TermEvent, TermSize, TerminalCore, TerminalTerm, spawn_lock};
 pub use osc::ShellEvent;
 pub use spawn::{ShellSpec, SpawnOptions};
 

@@ -34,7 +34,12 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
         format!("{}×{}", size.cols, size.rows)
     });
     let shown = session.layout.shown.len();
-    let faint = |text: String| div().flex_none().text_color(rgb(theme::text::FAINT)).child(text);
+    let faint = |text: String| {
+        div()
+            .flex_none()
+            .text_color(rgb(theme::text::faint()))
+            .child(text)
+    };
 
     div()
         .h(px(theme::size::STATUS_BAR))
@@ -43,11 +48,26 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
         .flex()
         .items_center()
         .gap(px(10.))
-        .bg(rgb(theme::bg::CHROME))
+        .bg(rgb(theme::bg::chrome()))
         .border_t_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .text_size(px(theme::size::UI_FONT_SMALL))
-        .text_color(rgb(theme::text::MUTED))
+        .text_color(rgb(theme::text::muted()))
+        .when_some(
+            cx.try_global::<crate::updates::UpdateAvailable>().cloned(),
+            |bar, update| {
+                bar.child(
+                    div()
+                        .id("update-available")
+                        .debug_selector(|| "update-available".to_owned())
+                        .flex_none()
+                        .cursor_pointer()
+                        .text_color(rgb(theme::accent()))
+                        .on_click(move |_, _, cx| cx.open_url(&update.url))
+                        .child(format!("AgCLI {} is available", update.version)),
+                )
+            },
+        )
         .when_some(group, |bar, group| {
             bar.child(
                 div()
@@ -63,7 +83,7 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
         .child(
             div()
                 .flex_none()
-                .text_color(rgb(theme::text::SECONDARY))
+                .text_color(rgb(theme::text::secondary()))
                 .child(display_title(tab)),
         )
         .child(
@@ -86,7 +106,7 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
                         .max_w(px(360.))
                         .truncate()
                         .cursor_pointer()
-                        .text_color(rgb(theme::status::ERROR_TEXT))
+                        .text_color(rgb(theme::status::error_text()))
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx))
                         .child(format!("settings.json: {problem}")),
                 )

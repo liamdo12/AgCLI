@@ -36,7 +36,10 @@ fn main() {
         // A throwaway data folder: the benchmark never touches the user's session.
         let dir = std::env::temp_dir().join(format!("agcli-bench-{}", std::process::id()));
         // SAFETY: set before any other thread starts.
-        unsafe { std::env::set_var("VTT_DATA_DIR", &dir) };
+        unsafe {
+            std::env::set_var("VTT_DATA_DIR", &dir);
+            std::env::set_var("VTT_NO_UPDATE_CHECK", "1");
+        }
     }
     init_logging();
 
@@ -48,7 +51,12 @@ fn main() {
             }
             let data = data_dir();
             settings_watch::init(&data, cx);
-            let (store, sessions) = SessionStore::load(data.clone(), home_dir());
+            ui::appearance::apply(cx);
+            ui::updates::check_in_background(&data, cx);
+            let (mut store, mut sessions) = SessionStore::load(data.clone(), home_dir());
+            if cx.global::<ui::settings::Settings>().general.on_launch == model::settings::OnLaunch::NewTab {
+                sessions = vec![model::Session::new(&mut store.ids, home_dir())];
+            }
             cx.set_global(store);
             // Shell integration scripts live next to the session; shells start without
             // integration if they cannot be written.

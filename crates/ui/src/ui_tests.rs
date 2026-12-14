@@ -63,8 +63,8 @@ fn tab_ids(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<TabId> {
     session(ws, cx).tabs.iter().map(|t| t.id).collect()
 }
 
-fn center_of(cx: &mut VisualTestContext, selector: String) -> Point<gpui::Pixels> {
-    let selector: &'static str = Box::leak(selector.into_boxed_str());
+fn center_of(cx: &mut VisualTestContext, selector: impl Into<String>) -> Point<gpui::Pixels> {
+    let selector: &'static str = Box::leak(selector.into().into_boxed_str());
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} not rendered"))
         .center()
@@ -667,4 +667,136 @@ fn closing_a_tab_that_runs_a_program_asks_first(cx: &mut TestAppContext) {
         before,
         "closing the last tab closes the window instead"
     );
+}
+
+/// Clicks the centre of an element found by its debug selector.
+fn click(cx: &mut VisualTestContext, selector: &str) {
+    let at = center_of(cx, selector);
+    cx.simulate_click(at, Modifiers::none());
+}
+
+/// Opens a workspace whose settings come from a writable temp settings.json.
+fn open_with_settings(
+    cx: &mut TestAppContext,
+) -> (
+    Harness,
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (h, ws, vcx) = open(cx, 1);
+    let dir = tempfile::tempdir().unwrap();
+    vcx.update(|_, cx| crate::settings_watch::init(dir.path(), cx));
+    (h, ws, vcx, dir)
+}
+
+fn settings_now(cx: &mut VisualTestContext) -> model::settings::Settings {
+    cx.update(|_, cx| cx.global::<Settings>().0.clone())
+}
+
+#[gpui::test]
+fn settings_screen_opens_searches_and_closes(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-screen").is_some(), "⌘, opens Settings");
+    assert!(ws.read_with(cx, |ws, _| ws.settings_screen.is_some()));
+    assert!(
+        cx.debug_bounds("row-general.shell").is_some(),
+        "General is the first page"
+    );
+
+    cx.simulate_input("zoom");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("row-appearance.fontSize").is_some(),
+        "search finds by keyword"
+    );
+    assert!(
+        cx.debug_bounds("row-general.shell").is_none(),
+        "other rows are filtered out"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-screen").is_none(),
+        "Esc returns to the terminal"
+    );
+}
+
+#[gpui::test]
+fn settings_controls_apply_at_once_and_save(cx: &mut TestAppContext) {
+    let (_h, _ws, cx, dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    let before = settings_now(cx).general.login_shell;
+    click(cx, "switch-general.loginShell");
+    cx.run_until_parked();
+    assert_eq!(
+        settings_now(cx).general.login_shell,
+        !before,
+        "the switch applies at once"
+    );
+    assert!(
+        cx.debug_bounds("settings-toast").is_some(),
+        "a confirmation is shown"
+    );
+
+    click(cx, "section-Appearance");
+    cx.run_until_parked();
+    let size = settings_now(cx).appearance.font_size;
+    click(cx, "inc-appearance.fontSize");
+    cx.run_until_parked();
+    assert_eq!(settings_now(cx).appearance.font_size, size + 1.0);
+    click(cx, "choice-appearance.cursorShape-bar");
+    cx.run_until_parked();
+    assert_eq!(
+        settings_now(cx).appearance.cursor_shape,
+        model::settings::CursorShape::Bar
+    );
+
+    let path = dir.path().join("settings.json");
+    assert!(
+        wait_for(cx, |_| std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .contains("\"cursorShape\": \"bar\"")),
+        "changes are saved to settings.json"
+    );
+    let saved = model::settings::load_settings(&path).unwrap().settings;
+    assert_eq!(saved.appearance.font_size, size + 1.0);
+    assert_eq!(saved.general.login_shell, !before);
+}
+
+#[gpui::test]
+fn theme_cards_switch_the_palette(cx: &mut TestAppContext) {
+    let (_h, _ws, cx, _dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    click(cx, "section-Appearance");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("appearance-preview").is_some(),
+        "the live preview is shown"
+    );
+    click(cx, "theme-light");
+    cx.run_until_parked();
+    assert_eq!(settings_now(cx).appearance.theme, "light");
+    assert!(!theme::palette().is_dark, "the light palette is in effect");
+    click(cx, "theme-dark");
+    cx.run_until_parked();
+    assert!(theme::palette().is_dark);
+}
+
+#[gpui::test]
+fn pages_not_built_yet_say_so(cx: &mut TestAppContext) {
+    let (_h, _ws, cx, _dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    click(cx, "section-Keyboard");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("coming-next").is_some());
+    click(cx, "back-to-terminal");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-screen").is_none());
 }

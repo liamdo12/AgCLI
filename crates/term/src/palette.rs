@@ -18,9 +18,20 @@ pub fn hex(c: Rgb) -> u32 {
     (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)
 }
 
-/// The theme's colour for slot `index` before any OSC 4/10/11 override.
+/// The active theme's colour for slot `index` before any OSC 4/10/11 override.
 pub fn default_color(index: usize) -> Rgb {
-    let ansi = &theme::terminal::ANSI;
+    default_color_in(&theme::palette(), index)
+}
+
+/// Every slot's default colour for one palette. Snapshots build this once per frame
+/// instead of reading the shared palette for every cell.
+pub fn default_table(p: &theme::Palette) -> [Rgb; COUNT] {
+    std::array::from_fn(|i| default_color_in(p, i))
+}
+
+/// Slot `index` of palette `p`.
+pub fn default_color_in(p: &theme::Palette, index: usize) -> Rgb {
+    let ansi = &p.term_ansi;
     match index {
         0..=15 => rgb(ansi[index]),
         16..=231 => {
@@ -36,18 +47,16 @@ pub fn default_color(index: usize) -> Rgb {
             let v = (8 + (index - 232) * 10) as u8;
             Rgb { r: v, g: v, b: v }
         }
-        i if i == NamedColor::Foreground as usize => rgb(theme::terminal::FOREGROUND),
-        i if i == NamedColor::Background as usize => rgb(theme::terminal::BACKGROUND),
-        i if i == NamedColor::Cursor as usize => rgb(theme::terminal::CURSOR),
-        i if i == NamedColor::BrightForeground as usize => rgb(theme::terminal::FOREGROUND),
-        i if i == NamedColor::DimForeground as usize => {
-            dim(rgb(theme::terminal::FOREGROUND), rgb(theme::terminal::BACKGROUND))
-        }
+        i if i == NamedColor::Foreground as usize => rgb(p.term_foreground),
+        i if i == NamedColor::Background as usize => rgb(p.term_background),
+        i if i == NamedColor::Cursor as usize => rgb(p.term_cursor),
+        i if i == NamedColor::BrightForeground as usize => rgb(p.term_foreground),
+        i if i == NamedColor::DimForeground as usize => dim(rgb(p.term_foreground), rgb(p.term_background)),
         i if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&i) => {
             let base = rgb(ansi[i - NamedColor::DimBlack as usize]);
-            dim(base, rgb(theme::terminal::BACKGROUND))
+            dim(base, rgb(p.term_background))
         }
-        _ => rgb(theme::terminal::FOREGROUND),
+        _ => rgb(p.term_foreground),
     }
 }
 
@@ -78,12 +87,14 @@ mod tests {
     fn named_slots_use_theme() {
         assert_eq!(
             hex(default_color(NamedColor::Foreground as usize)),
-            theme::terminal::FOREGROUND
+            theme::terminal::foreground()
         );
         assert_eq!(
             hex(default_color(NamedColor::Background as usize)),
-            theme::terminal::BACKGROUND
+            theme::terminal::background()
         );
-        assert_eq!(hex(default_color(4)), 0x7FB4FF);
+        assert_eq!(hex(default_color_in(&theme::Palette::DARK, 4)), 0x7FB4FF);
+        let table = default_table(&theme::Palette::LIGHT);
+        assert_eq!(hex(table[4]), theme::Palette::LIGHT.term_ansi[4]);
     }
 }

@@ -78,5 +78,11 @@
       "enter": "text_field::Confirm",
       "escape": "text_field::Cancel"
     }
+  },
+  {
+    "context": "Settings",
+    "bindings": {
+      "escape": "settings_screen::CloseSettings"
+    }
   }
 ]

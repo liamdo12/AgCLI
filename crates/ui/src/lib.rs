@@ -1,5 +1,6 @@
 //! GPUI views: the workspace window, title bar, sidebar, status bar and terminal panels.
 
+pub mod appearance;
 pub mod assets;
 pub mod bench;
 mod box_drawing;
@@ -13,6 +14,7 @@ pub mod notify;
 mod palette;
 mod rail;
 pub mod settings;
+pub mod settings_ui;
 pub mod settings_watch;
 mod sidebar;
 mod status_bar;
@@ -25,6 +27,7 @@ pub mod terminal_view;
 pub mod text_field;
 mod title_bar;
 mod tooltip;
+pub mod updates;
 pub mod windows;
 pub mod workspace;
 mod workspace_groups;

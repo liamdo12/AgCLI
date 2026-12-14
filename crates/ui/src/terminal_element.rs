@@ -206,7 +206,7 @@ fn layout(
                 window,
                 metrics,
                 text.to_owned(),
-                theme::terminal::FOREGROUND,
+                theme::terminal::foreground(),
                 style,
             );
             let width = line.width.max(cw);
@@ -291,11 +291,12 @@ impl Element for TerminalElement {
                 bounds.size.height - px(PADDING_Y * 2.0),
             ),
         );
-        let (metrics, focused, marked) = self.view.update(cx, |view, cx| {
+        let (metrics, focused, marked, cursor_visible) = self.view.update(cx, |view, cx| {
             (
                 view.metrics(window, cx),
                 view.is_focused(window),
                 view.marked_text().map(str::to_owned),
+                view.cursor_visible,
             )
         });
         let (cols, rows) = grid_size(inner, &metrics);
@@ -343,6 +344,10 @@ impl Element for TerminalElement {
             marked.as_deref(),
             window,
         );
+        // The "off" half of a blink: no cursor (the IME text still shows).
+        if focused && !cursor_visible && state.preedit.is_none() {
+            state.cursor = None;
+        }
         // Underline the link under the pointer while ⌘ is held.
         if let Some(link) = self.view.read(cx).hovered_link {
             let y = inner.origin.y + metrics.line_height * (link.row + 1) as f32 - px(2.);
@@ -437,7 +442,7 @@ impl Element for TerminalElement {
             }
         }
         if let Some((rect, text)) = &state.preedit {
-            window.paint_quad(fill(*rect, rgb(theme::bg::INPUT)));
+            window.paint_quad(fill(*rect, rgb(theme::bg::input())));
             let _ = text
                 .line
                 .paint(text.origin, line_height, TextAlign::Left, None, window, cx);

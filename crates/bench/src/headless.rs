@@ -94,6 +94,7 @@ fn spawn(cmd: &str, scrollback: usize) -> (TerminalCore, UnboundedReceiver<TermE
         extra_env: HashMap::new(),
         scrollback_lines: scrollback,
         record_to: None,
+        cursor: term::snapshot::CursorKind::Block,
     };
     let core = TerminalCore::spawn(options, TermSize::new(COLS, ROWS, 8, 16), tx).expect("spawn");
     (core, rx)

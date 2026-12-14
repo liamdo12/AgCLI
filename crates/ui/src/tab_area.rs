@@ -86,7 +86,7 @@ pub(crate) fn render(
         .min_h_0()
         .min_w_0()
         .flex()
-        .bg(rgb(theme::terminal::BACKGROUND))
+        .bg(rgb(theme::terminal::background()))
         .on_drag_move::<GutterDrag>(cx.listener(move |ws, e: &DragMoveEvent<GutterDrag>, window, cx| {
             let split = e.drag(cx).0;
             let b = e.bounds;
@@ -159,7 +159,7 @@ fn gutter(split: Split) -> impl IntoElement {
             CursorStyle::ResizeUpDown
         })
         .on_drag(GutterDrag(split), |d: &GutterDrag, _, _, cx| cx.new(|_| *d))
-        .child(div().bg(rgb(theme::border::DIVIDER)).map(|d| {
+        .child(div().bg(rgb(theme::border::divider())).map(|d| {
             if vertical {
                 d.w(px(1.)).h_full()
             } else {
@@ -170,10 +170,10 @@ fn gutter(split: Split) -> impl IntoElement {
 
 fn status_dot(status: TabStatus) -> impl IntoElement {
     let colour = match status {
-        TabStatus::Running => theme::status::RUNNING,
-        TabStatus::Error { .. } => theme::status::ERROR,
-        TabStatus::Bell => theme::status::BELL,
-        TabStatus::Idle | TabStatus::Done => theme::status::IDLE,
+        TabStatus::Running => theme::status::running(),
+        TabStatus::Error { .. } => theme::status::error(),
+        TabStatus::Bell => theme::status::bell(),
+        TabStatus::Idle | TabStatus::Done => theme::status::idle(),
     };
     div().size(px(7.)).flex_none().rounded_full().bg(rgb(colour))
 }
@@ -216,12 +216,12 @@ fn panel(
         .items_center()
         .gap(px(8.))
         .bg(rgb(if focused && multi {
-            theme::selection::FOCUSED_PANEL_HEADER
+            theme::selection::focused_panel_header()
         } else {
-            theme::bg::CHROME
+            theme::bg::chrome()
         }))
         .border_b_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .text_size(px(theme::size::UI_FONT))
         .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(tab, window, cx)))
         .on_mouse_down(
@@ -235,9 +235,9 @@ fn panel(
                 .max_w(px(260.))
                 .truncate()
                 .text_color(rgb(if focused {
-                    theme::text::PRIMARY
+                    theme::text::primary()
                 } else {
-                    theme::text::SECONDARY
+                    theme::text::secondary()
                 }))
                 .child(display_title(t)),
         )
@@ -262,7 +262,7 @@ fn panel(
                     .truncate()
                     .font_family(theme::font::TERMINAL)
                     .text_size(px(theme::size::UI_FONT_SMALL))
-                    .text_color(rgb(theme::text::FAINT))
+                    .text_color(rgb(theme::text::faint()))
                     .child(display_path(&cwd)),
             )
             .child(
@@ -275,14 +275,14 @@ fn panel(
                     .justify_center()
                     .rounded(px(theme::radius::BUTTON))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                    .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                     .tooltip(|window, cx| crate::tooltip::Tooltip::text("Hide from screen (⌘⇧W)", window, cx))
                     .on_click(cx.listener(move |ws, _, window, cx| {
                         cx.stop_propagation();
                         ws.apply(Command::HideFromScreen(tab), window, cx);
                         ws.focus_terminal(window, cx);
                     }))
-                    .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
+                    .child(icon_el(icon::CLOSE, theme::text::muted(), 12.)),
             )
         });
 
@@ -306,7 +306,7 @@ fn panel(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(rgb(theme::status::ERROR_TEXT))
+                    .text_color(rgb(theme::status::error_text()))
                     .child(message),
             )
         })

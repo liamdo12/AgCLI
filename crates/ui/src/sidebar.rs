@@ -54,18 +54,18 @@ fn drag_ghost(label: SharedString, chip: Option<u32>) -> impl IntoElement {
         .items_center()
         .gap(px(8.))
         .rounded(px(theme::radius::TAB))
-        .bg(rgb(theme::bg::POPOVER))
+        .bg(rgb(theme::bg::popover()))
         .border_1()
-        .border_color(rgb(theme::border::POPOVER))
+        .border_color(rgb(theme::border::popover()))
         .shadow_md()
         .opacity(0.92)
         .font_family(theme::font::UI)
         .text_size(px(theme::size::UI_FONT))
-        .text_color(rgb(theme::text::PRIMARY))
+        .text_color(rgb(theme::text::primary()))
         .map(|row| match chip {
             Some(colour) => row.child(chip_el(label, colour)),
             None => row
-                .child(icon_el(icon::PROMPT, theme::status::IDLE, 14.))
+                .child(icon_el(icon::PROMPT, theme::status::idle(), 14.))
                 .child(label),
         })
 }
@@ -137,9 +137,9 @@ pub(crate) fn render(
         .h_full()
         .flex()
         .flex_col()
-        .bg(rgb(theme::bg::SIDEBAR))
+        .bg(rgb(theme::bg::sidebar()))
         .border_r_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .child(search_button())
         .child(
             div()
@@ -166,19 +166,19 @@ fn search_button() -> impl IntoElement {
         .items_center()
         .gap(px(8.))
         .rounded(px(theme::radius::SEARCH))
-        .bg(rgb(theme::bg::INPUT))
+        .bg(rgb(theme::bg::input()))
         .border_1()
-        .border_color(rgb(theme::border::CONTROL))
-        .text_color(rgb(theme::text::MUTED))
+        .border_color(rgb(theme::border::control()))
+        .text_color(rgb(theme::text::muted()))
         .cursor_pointer()
-        .hover(|s| s.border_color(rgb(theme::border::POPOVER)))
+        .hover(|s| s.border_color(rgb(theme::border::popover())))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenPalette), cx))
-        .child(icon_el(icon::SEARCH, theme::text::MUTED, 14.))
+        .child(icon_el(icon::SEARCH, theme::text::muted(), 14.))
         .child(div().flex_1().child("Search tabs"))
         .child(
             div()
                 .text_size(px(theme::size::UI_FONT_SMALL))
-                .text_color(rgb(theme::text::FAINT))
+                .text_color(rgb(theme::text::faint()))
                 .child("⌘K"),
         )
 }
@@ -241,7 +241,7 @@ fn group_header(
         .path(icon::CHEVRON)
         .size(px(12.))
         .flex_none()
-        .text_color(rgb(theme::text::MUTED))
+        .text_color(rgb(theme::text::muted()))
         .when(group.collapsed, |s| {
             s.with_transformation(Transformation::rotate(radians(-std::f32::consts::FRAC_PI_2)))
         });
@@ -252,20 +252,20 @@ fn group_header(
             .items_center()
             .gap(px(4.))
             .when(signals.bell, |d| {
-                d.child(icon_el(icon::BELL, theme::status::BELL, 13.))
+                d.child(icon_el(icon::BELL, theme::status::bell(), 13.))
             })
             .when(signals.error, |d| {
-                d.child(icon_el(icon::ERROR, theme::status::ERROR, 13.))
+                d.child(icon_el(icon::ERROR, theme::status::error(), 13.))
             })
             .child(
                 div()
                     .px(px(5.))
                     .rounded(px(4.))
-                    .bg(rgb(theme::bg::INPUT))
+                    .bg(rgb(theme::bg::input()))
                     .border_1()
-                    .border_color(rgb(theme::border::CONTROL))
+                    .border_color(rgb(theme::border::control()))
                     .text_size(px(theme::size::UI_FONT_SMALL))
-                    .text_color(rgb(theme::text::MUTED))
+                    .text_color(rgb(theme::text::muted()))
                     .child(signals.tabs.to_string()),
             )
     });
@@ -287,8 +287,8 @@ fn group_header(
                 .border_1()
                 .border_color(focus_ring(keyboard_cursor))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
-                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .hover(|s| s.bg(rgb(theme::selection::shown_tab())))
+                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::focused_tab())))
                 .on_click(cx.listener(move |ws, _, window, cx| ws.toggle_group(id, window, cx)))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -321,7 +321,7 @@ fn group_header(
                         .truncate()
                         .font_family(theme::font::TERMINAL)
                         .text_size(px(theme::size::UI_FONT_SMALL))
-                        .text_color(rgb(theme::text::FAINT))
+                        .text_color(rgb(theme::text::faint()))
                         .child(display_path(&group.cwd)),
                 )
                 .children(collapsed_badges)
@@ -334,8 +334,8 @@ fn group_header(
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::radius::BUTTON))
-                        .text_color(rgb(theme::text::MUTED))
-                        .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                        .text_color(rgb(theme::text::muted()))
+                        .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                         .when(!menu_open, |d| {
                             d.tooltip(|window, cx| crate::tooltip::Tooltip::text("Group options", window, cx))
                         })
@@ -343,7 +343,7 @@ fn group_header(
                             cx.stop_propagation();
                             ws.open_group_menu(id, window, cx);
                         }))
-                        .child(icon_el(icon::MORE, theme::text::MUTED, 14.)),
+                        .child(icon_el(icon::MORE, theme::text::muted(), 14.)),
                 ),
         )
         .when_some(hint_line, |d, top| d.child(drop_line(top)))
@@ -370,8 +370,8 @@ fn ungrouped_label(cx: &mut Context<Workspace>) -> impl IntoElement {
         .rounded(px(theme::radius::TAB))
         .text_size(px(theme::size::UI_FONT_SMALL))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(theme::text::FAINT))
-        .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::SHOWN_TAB)))
+        .text_color(rgb(theme::text::faint()))
+        .drag_over::<DraggedTab>(|s, _, _, _| s.bg(rgb(theme::selection::shown_tab())))
         .on_drop(
             cx.listener(|ws, d: &DraggedTab, window, cx| ws.drop_tab(d, TabDrop::UngroupedStart, window, cx)),
         )
@@ -402,14 +402,14 @@ fn tab_row(
     let focused = layout.focused == id;
     let shown = layout.shown.contains(&id);
     let background = if focused {
-        Some(theme::selection::FOCUSED_TAB)
+        Some(theme::selection::focused_tab())
     } else if shown {
-        Some(theme::selection::SHOWN_TAB)
+        Some(theme::selection::shown_tab())
     } else {
         None
     };
     let meta = match tab.status {
-        TabStatus::Error { code } => Some((format!("exit {code}"), theme::status::ERROR_TEXT)),
+        TabStatus::Error { code } => Some((format!("exit {code}"), theme::status::error_text())),
         _ => None,
     };
     let title: SharedString = display_title(tab).into();
@@ -446,7 +446,7 @@ fn tab_row(
                 .border_color(focus_ring(cursor == Some(SidebarItem::Tab(id))))
                 .when_some(background, |row, bg| row.bg(rgb(bg)))
                 .when(!focused, |row| {
-                    row.hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
+                    row.hover(|s| s.bg(rgb(theme::selection::shown_tab())))
                 })
                 .cursor_pointer()
                 .group(row_group.clone())
@@ -486,7 +486,7 @@ fn tab_row(
                         .min_w_0()
                         .px(px(4.))
                         .rounded(px(4.))
-                        .bg(rgb(theme::bg::INPUT))
+                        .bg(rgb(theme::bg::input()))
                         .border_1()
                         .border_color(rgb(theme::GroupColorToken::Blue.hex()))
                         .on_mouse_down_out(cx.listener(|ws, _, _, cx| ws.cancel_rename(cx)))
@@ -496,9 +496,9 @@ fn tab_row(
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(if focused {
-                            theme::text::PRIMARY
+                            theme::text::primary()
                         } else {
-                            theme::text::SECONDARY
+                            theme::text::secondary()
                         }))
                         .child(title),
                 })
@@ -529,8 +529,8 @@ fn tab_row(
                         } else {
                             badge
                                 .border_1()
-                                .border_color(rgb(theme::border::CONTROL))
-                                .text_color(rgb(theme::text::MUTED))
+                                .border_color(rgb(theme::border::control()))
+                                .text_color(rgb(theme::text::muted()))
                         }
                         .child((slot + 1).to_string()),
                     )
@@ -547,7 +547,7 @@ fn tab_row(
                             .rounded(px(theme::radius::BUTTON))
                             .opacity(0.)
                             .group_hover(row_group.clone(), |s| s.opacity(1.))
-                            .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                            .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                             .tooltip(|window, cx| {
                                 crate::tooltip::Tooltip::text("Show beside (⌘-click)", window, cx)
                             })
@@ -555,7 +555,7 @@ fn tab_row(
                                 cx.stop_propagation();
                                 ws.show_tab_beside(id, window, cx);
                             }))
-                            .child(icon_el(icon::SPLIT, theme::text::MUTED, 13.)),
+                            .child(icon_el(icon::SPLIT, theme::text::muted(), 13.)),
                     )
                 })
                 .child(
@@ -573,13 +573,13 @@ fn tab_row(
                         .when(!focused, |d| {
                             d.opacity(0.).group_hover(row_group.clone(), |s| s.opacity(1.))
                         })
-                        .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                        .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                         .tooltip(|window, cx| crate::tooltip::Tooltip::text("Close tab", window, cx))
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             cx.stop_propagation();
                             ws.request_close_tab(id, window, cx);
                         }))
-                        .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
+                        .child(icon_el(icon::CLOSE, theme::text::muted(), 12.)),
                 ),
         )
         .when_some(hint_line, |d, top| d.child(drop_line(top)))
@@ -595,11 +595,11 @@ fn group_offer(target: TabId, dropped: TabId, cx: &mut Context<Workspace>) -> im
         .items_center()
         .gap(px(6.))
         .rounded(px(theme::radius::SEARCH))
-        .bg(rgb(theme::bg::POPOVER))
+        .bg(rgb(theme::bg::popover()))
         .border_1()
-        .border_color(rgb(theme::border::POPOVER))
+        .border_color(rgb(theme::border::popover()))
         .text_size(px(theme::size::UI_FONT_SMALL))
-        .text_color(rgb(theme::text::SECONDARY))
+        .text_color(rgb(theme::text::secondary()))
         .child(div().flex_1().child("Group these two tabs?"))
         .child(
             div()
@@ -626,12 +626,12 @@ fn group_offer(target: TabId, dropped: TabId, cx: &mut Context<Workspace>) -> im
                 .justify_center()
                 .rounded(px(theme::radius::BUTTON))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                 .on_click(cx.listener(|ws, _, _, cx| {
                     ws.group_offer = None;
                     cx.notify();
                 }))
-                .child(icon_el(icon::CLOSE, theme::text::MUTED, 12.)),
+                .child(icon_el(icon::CLOSE, theme::text::muted(), 12.)),
         )
 }
 
@@ -652,7 +652,7 @@ pub(crate) fn status_icon(status: TabStatus) -> AnyElement {
                 div()
                     .size(px(8.))
                     .rounded_full()
-                    .bg(rgb(theme::status::RUNNING))
+                    .bg(rgb(theme::status::running()))
                     .with_animation(
                         "running-pulse",
                         gpui::Animation::new(std::time::Duration::from_millis(1200))
@@ -663,16 +663,16 @@ pub(crate) fn status_icon(status: TabStatus) -> AnyElement {
             )
             .into_any_element(),
         TabStatus::Error { .. } => frame()
-            .child(icon_el(icon::ERROR, theme::status::ERROR, 14.))
+            .child(icon_el(icon::ERROR, theme::status::error(), 14.))
             .into_any_element(),
         TabStatus::Bell => frame()
-            .child(icon_el(icon::BELL, theme::status::BELL, 14.))
+            .child(icon_el(icon::BELL, theme::status::bell(), 14.))
             .into_any_element(),
         TabStatus::Done => frame()
-            .child(icon_el(icon::CHECK, theme::status::IDLE, 14.))
+            .child(icon_el(icon::CHECK, theme::status::idle(), 14.))
             .into_any_element(),
         TabStatus::Idle => frame()
-            .child(icon_el(icon::PROMPT, theme::status::IDLE, 14.))
+            .child(icon_el(icon::PROMPT, theme::status::idle(), 14.))
             .into_any_element(),
     }
 }
@@ -696,10 +696,10 @@ fn footer(cx: &mut Context<Workspace>) -> impl IntoElement {
             .items_center()
             .gap(px(6.))
             .rounded(px(theme::radius::SEARCH))
-            .text_color(rgb(theme::text::SECONDARY))
+            .text_color(rgb(theme::text::secondary()))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
-            .child(icon_el(icon_path, theme::text::SECONDARY, 14.))
+            .hover(|s| s.bg(rgb(theme::selection::shown_tab())))
+            .child(icon_el(icon_path, theme::text::secondary(), 14.))
             .child(label)
     };
     div()
@@ -708,7 +708,7 @@ fn footer(cx: &mut Context<Workspace>) -> impl IntoElement {
         .gap(px(4.))
         .p(px(8.))
         .border_t_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .child(
             button("footer-new-tab", icon::PLUS, "New tab")
                 .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(NewTab), cx))),

@@ -22,13 +22,13 @@ impl Render for Tooltip {
             .px(px(8.))
             .py(px(4.))
             .rounded(px(theme::radius::BUTTON))
-            .bg(rgb(theme::bg::POPOVER))
+            .bg(rgb(theme::bg::popover()))
             .border_1()
-            .border_color(rgb(theme::border::POPOVER))
+            .border_color(rgb(theme::border::popover()))
             .shadow_md()
             .font_family(theme::font::UI)
             .text_size(px(theme::size::UI_FONT_SMALL))
-            .text_color(rgb(theme::text::PRIMARY))
+            .text_color(rgb(theme::text::primary()))
             .child(self.text.clone())
     }
 }

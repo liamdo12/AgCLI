@@ -332,9 +332,9 @@ pub fn overlay(tabs: &[TabLine]) -> impl IntoElement {
             .children(works.iter().rev().take(120).rev().map(|ms| {
                 let h = (ms / 8.0 * 32.0).clamp(1.0, 32.0) as f32;
                 let colour = if *ms > 8.0 {
-                    theme::status::ERROR_TEXT
+                    theme::status::error_text()
                 } else {
-                    theme::status::RUNNING
+                    theme::status::running()
                 };
                 div().w(px(1.5)).h(px(h)).bg(rgb(colour))
             }));
@@ -347,10 +347,10 @@ pub fn overlay(tabs: &[TabLine]) -> impl IntoElement {
         .rounded(px(6.))
         .bg(gpui::rgba(0x000000d9))
         .border_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .font_family(theme::font::TERMINAL)
         .text_size(px(11.))
-        .text_color(rgb(theme::text::PRIMARY))
+        .text_color(rgb(theme::text::primary()))
         .flex()
         .flex_col()
         .gap(px(2.))

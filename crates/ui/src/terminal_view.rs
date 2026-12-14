@@ -34,7 +34,7 @@ pub struct CellMetrics {
     pub font_size: Pixels,
     pub cell_width: Pixels,
     pub line_height: Pixels,
-    key: (String, u32, u32, u32),
+    key: (String, u32, u32, bool, u32),
 }
 
 impl CellMetrics {
@@ -93,6 +93,10 @@ pub struct TerminalView {
     /// What the last frame drew; reused when the grid is busy, and its terminal modes
     /// let key presses be encoded without waiting for the grid lock.
     pub(crate) last_snapshot: Option<std::rc::Rc<term::snapshot::GridSnapshot>>,
+    focused: bool,
+    /// False during the "off" half of a cursor blink.
+    pub(crate) cursor_visible: bool,
+    blink_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -119,6 +123,10 @@ impl TerminalView {
             }),
             cx.on_focus_in(&focus, window, |this, _, cx| this.focus_changed(true, cx)),
             cx.on_focus_out(&focus, window, |this, _, _, cx| this.focus_changed(false, cx)),
+            cx.observe_global::<Settings>(|this, cx| {
+                let focused = this.focused;
+                this.update_blink(focused, cx);
+            }),
         ];
         Self {
             session,
@@ -132,6 +140,9 @@ impl TerminalView {
             resize_task: None,
             hovered_link: None,
             last_snapshot: None,
+            focused: false,
+            cursor_visible: true,
+            blink_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -174,6 +185,7 @@ impl TerminalView {
             a.font_family.clone(),
             a.font_size.to_bits(),
             settings.line_height().to_bits(),
+            a.ligatures,
             scale.to_bits(),
         );
         if let Some(metrics) = self.metrics.as_ref().filter(|m| m.key == key) {
@@ -181,7 +193,11 @@ impl TerminalView {
         }
         let font = Font {
             family: a.font_family.clone().into(),
-            features: FontFeatures::disable_ligatures(),
+            features: if a.ligatures {
+                FontFeatures::default()
+            } else {
+                FontFeatures::disable_ligatures()
+            },
             fallbacks: None,
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
@@ -244,9 +260,12 @@ impl TerminalView {
 
     /// Sends typed bytes: jumps back to the live screen and clears the selection first.
     fn write_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let session = self.session.read(cx);
         // The bytes go to the PTY first, so the key never waits for the grid lock.
-        session.write(bytes);
+        self.session.read(cx).write(bytes);
+        if self.blink_task.is_some() {
+            self.update_blink(true, cx);
+        }
+        let session = self.session.read(cx);
         {
             let mut term = session.core().term().lock();
             if term.grid().display_offset() != 0 {
@@ -257,7 +276,38 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Starts or stops blinking: only the focused panel blinks, never with Reduce Motion
+    /// on or the setting off. Each change shows the cursor and restarts the timer, so it
+    /// stays visible while typing.
+    fn update_blink(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.focused = focused;
+        self.cursor_visible = true;
+        let blink = focused
+            && !cx.reduce_motion()
+            && cx
+                .try_global::<Settings>()
+                .is_some_and(|s| s.appearance.cursor_blink);
+        self.blink_task = blink.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK_INTERVAL).await;
+                    if this
+                        .update(cx, |view, cx| {
+                            view.cursor_visible = !view.cursor_visible;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
+        cx.notify();
+    }
+
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.update_blink(focused, cx);
         if focused {
             cx.emit(TerminalViewEvent::Focused);
         }
@@ -700,7 +750,7 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .bg(rgb(theme::terminal::BACKGROUND))
+            .bg(rgb(theme::terminal::background()))
             .cursor(gpui::CursorStyle::IBeam)
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
@@ -734,21 +784,24 @@ impl Render for TerminalView {
                         .right_0()
                         .px(px(12.))
                         .py(px(6.))
-                        .bg(rgb(theme::bg::CHROME))
+                        .bg(rgb(theme::bg::chrome()))
                         .border_t_1()
-                        .border_color(rgb(theme::border::DIVIDER))
+                        .border_color(rgb(theme::border::divider()))
                         .font_family(theme::font::UI)
                         .text_size(px(theme::size::UI_FONT))
                         .text_color(rgb(if code == Some(0) {
-                            theme::text::SECONDARY
+                            theme::text::secondary()
                         } else {
-                            theme::status::ERROR_TEXT
+                            theme::status::error_text()
                         }))
                         .child(message),
                 )
             })
     }
 }
+
+/// Half a blink period, like macOS text fields.
+const BLINK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(530);
 
 /// Grid size that fits `bounds` with the given cell metrics.
 pub(crate) fn grid_size(bounds: Bounds<Pixels>, metrics: &CellMetrics) -> (usize, usize) {

@@ -17,7 +17,7 @@ use crate::workspace::{Workspace, display_title};
 
 /// Mixes a colour with the sidebar background (`amount` of the colour).
 fn tint(hex: u32, amount: f32) -> u32 {
-    let bg = theme::bg::SIDEBAR;
+    let bg = theme::bg::sidebar();
     let mix = |shift: u32| {
         let c = ((hex >> shift) & 0xFF) as f32;
         let b = ((bg >> shift) & 0xFF) as f32;
@@ -28,10 +28,10 @@ fn tint(hex: u32, amount: f32) -> u32 {
 
 fn status_colour(status: TabStatus) -> u32 {
     match status {
-        TabStatus::Running => theme::status::RUNNING,
-        TabStatus::Error { .. } => theme::status::ERROR,
-        TabStatus::Bell => theme::status::BELL,
-        TabStatus::Idle | TabStatus::Done => theme::status::IDLE,
+        TabStatus::Running => theme::status::running(),
+        TabStatus::Error { .. } => theme::status::error(),
+        TabStatus::Bell => theme::status::bell(),
+        TabStatus::Idle | TabStatus::Done => theme::status::idle(),
     }
 }
 
@@ -104,19 +104,19 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                         .justify_center()
                         .rounded_full()
                         .bg(rgb(if signals.error {
-                            theme::status::ERROR
+                            theme::status::error()
                         } else if signals.bell {
-                            theme::status::BELL
+                            theme::status::bell()
                         } else {
-                            theme::bg::INPUT
+                            theme::bg::input()
                         }))
                         .border_1()
-                        .border_color(rgb(theme::bg::SIDEBAR))
+                        .border_color(rgb(theme::bg::sidebar()))
                         .text_size(px(10.))
                         .text_color(rgb(if signals.error || signals.bell {
                             theme::GroupColorToken::CHIP_TEXT
                         } else {
-                            theme::text::SECONDARY
+                            theme::text::secondary()
                         }))
                         .child(signals.tabs.to_string()),
                 )
@@ -160,17 +160,17 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
         items.push(
             tile(("rail-tab", tab.0))
                 .bg(rgb(if focused {
-                    theme::selection::FOCUSED_TAB
+                    theme::selection::focused_tab()
                 } else {
-                    theme::bg::INPUT
+                    theme::bg::input()
                 }))
                 .border_1()
                 .border_color(rgb(if focused {
                     theme::GroupColorToken::Blue.hex()
                 } else {
-                    theme::border::CONTROL
+                    theme::border::control()
                 }))
-                .hover(|st| st.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .hover(|st| st.bg(rgb(theme::selection::focused_tab())))
                 .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
                 .on_click(cx.listener(move |ws, _, window, cx| ws.activate_tab(tab, window, cx)))
                 .child(icon_el(icon::PROMPT, status_colour(t.status), 16.))
@@ -188,18 +188,18 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
         .items_center()
         .py(px(10.))
         .gap(px(10.))
-        .bg(rgb(theme::bg::SIDEBAR))
+        .bg(rgb(theme::bg::sidebar()))
         .border_r_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .child(
             tile("rail-search")
-                .bg(rgb(theme::bg::INPUT))
+                .bg(rgb(theme::bg::input()))
                 .border_1()
-                .border_color(rgb(theme::border::CONTROL))
-                .hover(|st| st.border_color(rgb(theme::border::POPOVER)))
+                .border_color(rgb(theme::border::control()))
+                .hover(|st| st.border_color(rgb(theme::border::popover())))
                 .tooltip(|window, cx| Tooltip::text("Search tabs (⌘K)", window, cx))
                 .on_click(cx.listener(|ws, _, window, cx| ws.open_palette(PaletteMode::Main, window, cx)))
-                .child(icon_el(icon::SEARCH, theme::text::MUTED, 16.)),
+                .child(icon_el(icon::SEARCH, theme::text::muted(), 16.)),
         )
         .child(
             div()
@@ -217,10 +217,10 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
         )
         .child(
             tile("rail-new-tab")
-                .hover(|st| st.bg(rgb(theme::selection::SHOWN_TAB)))
+                .hover(|st| st.bg(rgb(theme::selection::shown_tab())))
                 .tooltip(|window, cx| Tooltip::text("New tab (⌘T)", window, cx))
                 .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(NewTab), cx)))
-                .child(icon_el(icon::PLUS, theme::text::SECONDARY, 16.)),
+                .child(icon_el(icon::PLUS, theme::text::secondary(), 16.)),
         )
 }
 
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn tint_mixes_towards_the_sidebar_background() {
-        assert_eq!(tint(0xFFFFFF, 0.0), theme::bg::SIDEBAR);
+        assert_eq!(tint(0xFFFFFF, 0.0), theme::bg::sidebar());
         assert_eq!(tint(0x5B9BFF, 1.0), 0x5B9BFF);
     }
 }

@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 in progress.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 done, waiting for your OK to push.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -731,13 +731,29 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - An A/B run of P0 against P1 on the same machine showed no difference (`cat` 0.86/0.83 vs 0.83/0.82 s). The P0 baseline's 0.784 s was a lucky single run.
 - **Done when (hand check):** launching AgCLI migrates your `settings.json` with a `settings.json.v1.bak` copy next to it; breaking the file shows "settings.json is not valid (line N, column M …)" in the status bar, and the file is not overwritten.
 
-#### P2: Settings screen shell + General + Appearance
-- [ ] ⌘, / ⚙ / app menu open Settings in the tab area; "Back to terminal"; left column with search + sections + "Open settings.json"
-- [ ] Controls library; auto-save with the "Saved, applied to N open tabs" toast
-- [ ] General (default shell from `/etc/shells`, login shell, new-tab folder, on launch, confirm close, update checks per Q1)
-- [ ] Appearance: live preview terminal, theme cards (Dark / **Light** / Match macOS; a new light palette in `theme`), font, size 9–24, line spacing 1.0–2.0, ligatures, cursor shape, blink (off under Reduce motion), user themes from `themes/*.json`
-- Tests: headless UI (search filters rows, every control writes the right key, the preview updates); light-theme contrast tests
-- **Done when:** changing font size or theme in Settings changes every open tab at once and survives a restart.
+#### P2: Settings screen shell + General + Appearance (done 2026-12-14)
+- [x] ⌘, / ⚙ / AgCLI › Settings… open Settings in place of the tab area. Esc and "Back to terminal" close it, and so does clicking a tab. The left column (240 px) has search, the seven sections, "Changes save automatically to settings.json" and "Open settings.json". The right column (max 760 px) has the title, description and cards. The search is accent-insensitive and matches labels, descriptions and keywords across pages.
+- [x] Controls library (`settings_ui/controls.rs`): switch, segmented, stepper, slider (click or drag), dropdown (scrollable list), row, card, button. Rows come from the descriptor table, and a generic control is picked from each descriptor, so P3 mostly adds page layouts. Each change applies to every window and tab at once and is saved 300 ms later; the toast reads "Saved, applied to N open tabs". If the file is broken, the change isn't saved and the toast says why.
+- [x] Problem banner on the Settings screen. A blocking problem offers "Open settings.json" and "Reset to defaults" (asks first; keeps tabs and groups; copies the broken file to `settings.json.broken.bak`).
+- [x] General:
+  - default shell (menu from `/etc/shells` plus "Default ($SHELL)");
+  - login shell;
+  - new tabs open in (Home / Group folder / Current folder);
+  - on launch (Restore last session / Open one new tab);
+  - ask before closing;
+  - check for updates: GitHub Releases at most once a day via `/usr/bin/curl` (no network crate, nothing sent about the user). A newer version shows a status-bar link to the release page; it is off in bench mode and with `VTT_NO_UPDATE_CHECK`.
+- [x] Appearance:
+  - live preview (font, size, spacing, ligatures, cursor shape, theme colours);
+  - theme cards Dark / Light / Match macOS plus user themes from `themes/*.json` (base + named colour overrides);
+  - font menu (installed monospaced fonts, found on a background thread);
+  - size 9–24; line spacing 1.0–2.0; ligatures; cursor shape (sets the grid's default; programs can still change it); blinking cursor (530 ms, focused panel only, pauses while typing, off under Reduce Motion).
+- [x] Themes: colours are no longer constants. `theme::Palette` has Dark and Light palettes, the UI reads the active palette, and "Match macOS" follows the system appearance live. Light passes the same contrast tests as Dark (text ≥ 4.5:1 on every surface, ANSI ≥ 4.5:1 on the terminal background, terminal text ≥ 7:1).
+- [x] Workspace fix: the window making a change is included in "applied to N tabs" (registry from P1).
+- [ ] Launch-time stall (once, while the first window opens) is still not investigated. It is outside every benchmark. Carried to P3.
+- Tests: 12 new (theme: both palettes' contrast, overrides by name, hex parsing; appearance: built-in/system/custom palettes, custom theme files; updates: version order, defensive reply parsing, daily throttle; UI: ⌘, opens, search filters, Esc closes; switch/stepper/segmented apply at once and are saved; theme cards switch the palette and the preview shows; unbuilt pages say so and "Back to terminal" works). Totals: 194 passing.
+- Regression caught by the benchmark and fixed: snapshots read the shared palette once per cell (4-grid p99 1.07 → 1.75 ms). They now build a colour table once per frame (back to 1.16 ms).
+- Checked by hand in the real app with computer use: General page, Appearance page with preview, switching to Light (whole window plus terminal ANSI colours), save toast, blinking cursor. Fixed from that check: the preview showed ligatures while they were off, and the Match macOS card showed only a sliver of its dark half.
+- **Done when (hand check):** changing font size or theme in Settings changes every open tab at once and survives a restart.
 
 #### P3: Remaining sections
 - [ ] Tabs & groups: Tab bar card (position pictures, preview on/off, show output, delay), most-on-screen thumbnails, ⌘T placement, status icons, sidebar width 220–400, start collapsed, group presets editor

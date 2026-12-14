@@ -404,13 +404,13 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
         let leading: AnyElement = match item {
             PaletteItem::Tab(t) => status_icon(ws.session.tab(t).map(|t| t.status).unwrap_or_default()),
             PaletteItem::Group(_) | PaletteItem::MoveTo(Some(_)) => {
-                icon_el(icon::FOLDER, theme::text::MUTED, 14.).into_any_element()
+                icon_el(icon::FOLDER, theme::text::muted(), 14.).into_any_element()
             }
-            PaletteItem::MoveTo(None) => icon_el(icon::PROMPT, theme::text::MUTED, 14.).into_any_element(),
+            PaletteItem::MoveTo(None) => icon_el(icon::PROMPT, theme::text::muted(), 14.).into_any_element(),
             PaletteItem::MoveToNewGroup => {
-                icon_el(icon::FOLDER_PLUS, theme::text::MUTED, 14.).into_any_element()
+                icon_el(icon::FOLDER_PLUS, theme::text::muted(), 14.).into_any_element()
             }
-            PaletteItem::Command(_) => icon_el(icon::SEARCH, theme::text::FAINT, 14.).into_any_element(),
+            PaletteItem::Command(_) => icon_el(icon::SEARCH, theme::text::faint(), 14.).into_any_element(),
         };
         div()
             .id(("palette-row", i))
@@ -420,8 +420,8 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
             .items_center()
             .gap(px(10.))
             .rounded(px(theme::radius::TAB))
-            .when(i == selected, |d| d.bg(rgb(theme::selection::FOCUSED_TAB)))
-            .hover(|s| s.bg(rgb(theme::selection::SHOWN_TAB)))
+            .when(i == selected, |d| d.bg(rgb(theme::selection::focused_tab())))
+            .hover(|s| s.bg(rgb(theme::selection::shown_tab())))
             .cursor_pointer()
             .on_click(cx.listener(move |ws, _, window, cx| ws.run_palette_item(item, window, cx)))
             .child(leading)
@@ -447,7 +447,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                     div()
                         .flex_none()
                         .text_size(px(theme::size::UI_FONT_SMALL))
-                        .text_color(rgb(theme::text::FAINT))
+                        .text_color(rgb(theme::text::faint()))
                         .child(hint),
                 )
             })
@@ -469,9 +469,9 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
         .flex_col()
         .gap(px(4.))
         .rounded(px(theme::radius::POPOVER))
-        .bg(rgb(theme::bg::POPOVER))
+        .bg(rgb(theme::bg::popover()))
         .border_1()
-        .border_color(rgb(theme::border::POPOVER))
+        .border_color(rgb(theme::border::popover()))
         .shadow_lg()
         .when_some(title, |d, title| {
             d.child(
@@ -480,7 +480,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                     .pt(px(4.))
                     .text_size(px(theme::size::UI_FONT_SMALL))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme::text::FAINT))
+                    .text_color(rgb(theme::text::faint()))
                     .child(title),
             )
         })
@@ -492,10 +492,10 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(theme::radius::SEARCH))
-                .bg(rgb(theme::bg::INPUT))
+                .bg(rgb(theme::bg::input()))
                 .border_1()
-                .border_color(rgb(theme::border::CONTROL))
-                .child(icon_el(icon::SEARCH, theme::text::MUTED, 15.))
+                .border_color(rgb(theme::border::control()))
+                .child(icon_el(icon::SEARCH, theme::text::muted(), 15.))
                 .child(div().flex_1().child(palette.query.clone()))
                 .when_some(filter, |d, g| {
                     d.child(
@@ -518,7 +518,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                     .px(px(10.))
                     .pt(px(4.))
                     .text_size(px(theme::size::UI_FONT_SMALL))
-                    .text_color(rgb(theme::text::FAINT))
+                    .text_color(rgb(theme::text::faint()))
                     .child("↑↓ to move · Enter to open · Tab to filter by group · Esc to close · ⌥1–9 jumps to a tab"),
             )
         });

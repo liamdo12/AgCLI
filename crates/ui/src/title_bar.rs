@@ -28,13 +28,13 @@ fn button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
         .rounded(px(theme::radius::BUTTON))
         .text_size(px(theme::size::UI_FONT_SMALL))
         .text_color(rgb(if enabled {
-            theme::text::SECONDARY
+            theme::text::secondary()
         } else {
-            theme::text::FAINT
+            theme::text::faint()
         }))
         .when(enabled, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
         })
 }
 
@@ -50,9 +50,9 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
         .gap(px(8.))
         .pl(px(theme::size::TRAFFIC_LIGHTS_WIDTH))
         .pr(px(10.))
-        .bg(rgb(theme::bg::CHROME))
+        .bg(rgb(theme::bg::chrome()))
         .border_b_1()
-        .border_color(rgb(theme::border::DIVIDER))
+        .border_color(rgb(theme::border::divider()))
         .window_control_area(WindowControlArea::Drag)
         .on_click(|event, window, _| {
             if event.click_count() == 2 {
@@ -63,7 +63,7 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
             button("toggle-sidebar", true)
                 .tooltip(|window: &mut Window, cx: &mut App| Tooltip::text("Toggle sidebar (⌘B)", window, cx))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
-                .child(icon_el(icon::SIDEBAR, theme::text::SECONDARY, 15.)),
+                .child(icon_el(icon::SIDEBAR, theme::text::secondary(), 15.)),
         )
         .child(
             div()
@@ -74,7 +74,7 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                 .justify_center()
                 .text_size(px(theme::size::UI_FONT))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::text::PRIMARY))
+                .text_color(rgb(theme::text::primary()))
                 .child(crate::windows::APP_NAME),
         )
         .child(
@@ -88,9 +88,9 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                 .child(icon_el(
                     icon::SPLIT,
                     if enabled {
-                        theme::text::SECONDARY
+                        theme::text::secondary()
                     } else {
-                        theme::text::FAINT
+                        theme::text::faint()
                     },
                     15.,
                 ))
@@ -100,6 +100,6 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
             button("settings", true)
                 .tooltip(|window: &mut Window, cx: &mut App| Tooltip::text("Settings (⌘,)", window, cx))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
-                .child(icon_el(icon::GEAR, theme::text::SECONDARY, 15.)),
+                .child(icon_el(icon::GEAR, theme::text::secondary(), 15.)),
         )
 }

@@ -91,6 +91,14 @@ impl TextField {
         &self.text
     }
 
+    /// Replaces the text (no `Changed` event) and puts the cursor at the end.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.text = text.to_owned();
+        self.selection = self.text.len()..self.text.len();
+        self.marked = None;
+        cx.notify();
+    }
+
     /// Focuses the field with all text selected, so typing replaces it.
     pub fn focus_and_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selection = 0..self.text.len();
@@ -408,7 +416,7 @@ impl Element for FieldElement {
         let field = self.field.read(cx);
         let style = window.text_style();
         let (text, color) = if field.text.is_empty() {
-            (field.placeholder.to_string(), rgb(theme::text::FAINT).into())
+            (field.placeholder.to_string(), rgb(theme::text::faint()).into())
         } else {
             (field.text.clone(), style.color)
         };
@@ -466,7 +474,7 @@ impl Element for FieldElement {
                         point(bounds.left() + x, bounds.top()),
                         size(px(1.5), bounds.size.height),
                     ),
-                    rgb(theme::text::PRIMARY),
+                    rgb(theme::text::primary()),
                 )),
             )
         } else {
@@ -475,7 +483,7 @@ impl Element for FieldElement {
                     point(bounds.left() + line.x_for_index(sel.start), bounds.top()),
                     point(bounds.left() + line.x_for_index(sel.end), bounds.bottom()),
                 ),
-                rgb(theme::terminal::SELECTION),
+                rgb(theme::terminal::selection()),
             );
             (Some(quad), None)
         };

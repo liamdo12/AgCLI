@@ -140,9 +140,9 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
             .rounded(px(theme::radius::BUTTON))
             .text_color(rgb(colour))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+            .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
             .child(div().flex_1().child(label))
-            .child(div().text_color(rgb(theme::text::FAINT)).child(hint))
+            .child(div().text_color(rgb(theme::text::faint())).child(hint))
     };
     let menu = div()
         .id("tab-menu")
@@ -152,20 +152,20 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
         .flex()
         .flex_col()
         .rounded(px(theme::radius::POPOVER))
-        .bg(rgb(theme::bg::POPOVER))
+        .bg(rgb(theme::bg::popover()))
         .border_1()
-        .border_color(rgb(theme::border::POPOVER))
+        .border_color(rgb(theme::border::popover()))
         .shadow_lg()
         .font_family(theme::font::UI)
         .text_size(px(theme::size::UI_FONT))
         .on_mouse_down_out(cx.listener(|ws, _, _, cx| ws.close_tab_menu(cx)))
         .child(
-            item("tab-menu-rename", "Rename tab", "", theme::text::PRIMARY)
+            item("tab-menu-rename", "Rename tab", "", theme::text::primary())
                 .debug_selector(|| "tab-menu-rename".to_owned())
                 .on_click(cx.listener(move |ws, _, window, cx| ws.start_rename(tab, window, cx))),
         )
         .child(
-            item("tab-menu-close", "Close tab", "⌘W", theme::status::ERROR_TEXT)
+            item("tab-menu-close", "Close tab", "⌘W", theme::status::error_text())
                 .debug_selector(|| "tab-menu-close".to_owned())
                 .on_click(cx.listener(move |ws, _, window, cx| ws.request_close_tab(tab, window, cx))),
         );

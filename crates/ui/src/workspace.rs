@@ -82,6 +82,8 @@ pub struct Workspace {
     pub(crate) tab_menu: Option<(TabId, gpui::Point<gpui::Pixels>)>,
     /// A tab whose name is being edited in place in the sidebar.
     pub(crate) renaming: Option<crate::tab_menu::InlineRename>,
+    /// The Settings screen, shown instead of the tab area while open.
+    pub(crate) settings_screen: Option<(Entity<crate::settings_ui::SettingsScreen>, Subscription)>,
 }
 
 impl Workspace {
@@ -117,12 +119,16 @@ impl Workspace {
             rail_toggles: 0,
             tab_menu: None,
             renaming: None,
+            settings_screen: None,
             _settings_observers: vec![
                 cx.observe_global::<Settings>(|_, cx| cx.notify()),
                 cx.observe_global::<crate::settings::SettingsProblem>(|_, cx| cx.notify()),
                 cx.observe_global::<crate::diagnostics::DiagnosticsOverlay>(|ws, cx| {
                     ws.update_diagnostics_refresh(cx)
                 }),
+                // "Match macOS": follow the system switching between light and dark.
+                cx.observe_window_appearance(window, |_, _, cx| crate::appearance::apply(cx)),
+                cx.observe_global::<crate::updates::UpdateAvailable>(|_, cx| cx.notify()),
             ],
             diag_prev: HashMap::new(),
             diag_refresh: None,
@@ -331,7 +337,32 @@ impl Workspace {
     }
 
     /// Clicking a tab in the sidebar (or Enter on it).
+    /// ⌘, / ⚙ / the app menu: shows the Settings screen with its search focused.
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = match &self.settings_screen {
+            Some((screen, _)) => screen.clone(),
+            None => {
+                let screen = cx.new(crate::settings_ui::SettingsScreen::new);
+                let sub = cx.subscribe_in(&screen, window, |ws, _, event, window, cx| match event {
+                    crate::settings_ui::SettingsEvent::Close => ws.close_settings(window, cx),
+                });
+                self.settings_screen = Some((screen.clone(), sub));
+                screen
+            }
+        };
+        screen.update(cx, |s, cx| s.focus_search(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_screen.take().is_some() {
+            self.focus_terminal(window, cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn activate_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_screen = None;
         self.apply(Command::Activate(tab), window, cx);
         self.sidebar_cursor = None;
         self.focus_terminal(window, cx);
@@ -340,12 +371,14 @@ impl Workspace {
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.session.focused_tab();
         let group = focused.group;
-        // New tabs open in the group's folder, or next to the focused tab.
-        let cwd = group
-            .and_then(|g| self.session.group(g))
-            .map(|g| g.cwd.clone())
-            .or_else(|| self.focused_cwd(cx))
-            .unwrap_or_else(home_dir);
+        let group_folder = group.and_then(|g| self.session.group(g)).map(|g| g.cwd.clone());
+        let cwd = match cx.global::<Settings>().general.new_tab_folder {
+            model::settings::NewTabFolder::Home => home_dir(),
+            model::settings::NewTabFolder::GroupFolder => group_folder
+                .or_else(|| self.focused_cwd(cx))
+                .unwrap_or_else(home_dir),
+            model::settings::NewTabFolder::CurrentFolder => self.focused_cwd(cx).unwrap_or_else(home_dir),
+        };
         self.apply(Command::NewTab { group, cwd }, window, cx);
         self.focus_terminal(window, cx);
     }
@@ -585,10 +618,11 @@ impl Render for Workspace {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(theme::bg::APP))
+            .bg(rgb(theme::bg::app()))
             .font_family(theme::font::UI)
             .text_size(px(theme::size::UI_FONT))
-            .text_color(rgb(theme::text::PRIMARY))
+            .text_color(rgb(theme::text::primary()))
+            .on_action(cx.listener(|ws, _: &crate::OpenSettings, window, cx| ws.open_settings(window, cx)))
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::focus_sidebar))
@@ -675,7 +709,10 @@ impl Render for Workspace {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(tab_area::render(self, window, cx))
+                            .map(|area| match &self.settings_screen {
+                                Some((screen, _)) => area.child(screen.clone()),
+                                None => area.child(tab_area::render(self, window, cx)),
+                            })
                             .child(status_bar::render(self, cx)),
                     ),
             )

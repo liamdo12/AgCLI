@@ -36,6 +36,17 @@ fn record_path() -> Option<PathBuf> {
     Some(dir.join(format!("tab-{stamp}-{n}.vttrec")))
 }
 
+/// The grid's default cursor for a cursor-shape setting.
+pub fn cursor_kind(shape: model::settings::CursorShape) -> term::snapshot::CursorKind {
+    use model::settings::CursorShape;
+    use term::snapshot::CursorKind;
+    match shape {
+        CursorShape::Block => CursorKind::Block,
+        CursorShape::Bar => CursorKind::Beam,
+        CursorShape::Underline => CursorKind::Underline,
+    }
+}
+
 /// How often to check the foreground process (shells without integration) and the
 /// working directory (shells that do not send OSC 7).
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -109,6 +120,7 @@ impl TerminalSession {
             extra_env,
             scrollback_lines: settings.advanced.scrollback.lines(),
             record_to: record_path(),
+            cursor: cursor_kind(settings.appearance.cursor_shape),
         };
         let (tx, events) = futures::channel::mpsc::unbounded();
         let core = TerminalCore::spawn(options, TermSize::new(80, 24, 8, 20), tx)?;

@@ -69,10 +69,13 @@ impl GridSnapshot {
     pub fn capture(term: &TerminalTerm) -> Self {
         let content = term.renderable_content();
         let colors = content.colors;
-        let resolve = |c: Color| resolve_color(c, colors);
+        // One read of the shared palette per snapshot, not one per cell.
+        let theme = theme::palette();
+        let defaults = palette::default_table(&theme);
+        let resolve = |c: Color| resolve_color(c, colors, &defaults);
         let background = hex(resolve(Color::Named(NamedColor::Background)));
         let foreground = hex(resolve(Color::Named(NamedColor::Foreground)));
-        let selection_bg = theme::terminal::SELECTION;
+        let selection_bg = theme.term_selection;
         let rows = term.screen_lines();
         let offset = content.display_offset as i32;
         let selection = content.selection;
@@ -142,7 +145,7 @@ impl GridSnapshot {
 
         let cursor_color = colors[NamedColor::Cursor as usize]
             .map(hex)
-            .unwrap_or(theme::terminal::CURSOR);
+            .unwrap_or(theme.term_cursor);
         let cursor_point = content.cursor.point;
         let cursor_row = cursor_point.line.0 + offset;
         let cursor = (content.cursor.shape != CursorShape::Hidden
@@ -177,11 +180,11 @@ impl GridSnapshot {
     }
 }
 
-fn resolve_color(color: Color, colors: &Colors) -> Rgb {
+fn resolve_color(color: Color, colors: &Colors, defaults: &[Rgb; palette::COUNT]) -> Rgb {
     match color {
         Color::Spec(rgb) => rgb,
-        Color::Indexed(i) => colors[i as usize].unwrap_or_else(|| palette::default_color(i as usize)),
-        Color::Named(n) => colors[n as usize].unwrap_or_else(|| palette::default_color(n as usize)),
+        Color::Indexed(i) => colors[i as usize].unwrap_or(defaults[i as usize]),
+        Color::Named(n) => colors[n as usize].unwrap_or(defaults[n as usize]),
     }
 }
 
@@ -214,7 +217,11 @@ mod tests {
             lines[indexed.point.line.0 as usize].push(SnapshotCell {
                 col: indexed.point.column.0 as u16,
                 text: indexed.cell.c.to_string(),
-                fg: hex(resolve_color(indexed.cell.fg, colors)),
+                fg: hex(resolve_color(
+                    indexed.cell.fg,
+                    colors,
+                    &palette::default_table(&theme::palette()),
+                )),
                 bg: None,
                 style: CellStyle::default(),
                 wide: indexed.cell.flags.contains(Flags::WIDE_CHAR),
@@ -231,7 +238,7 @@ mod tests {
         let snap = snapshot_of(b"\x1b[38;2;255;100;0mT\x1b[0m\x1b[31mR\x1b[38;5;196mX");
         let row = &snap.lines[0];
         assert_eq!(row[0].fg, 0xFF6400);
-        assert_eq!(row[1].fg, theme::terminal::ANSI[1]);
+        assert_eq!(row[1].fg, theme::terminal::ansi()[1]);
         assert_eq!(row[2].fg, 0xFF0000);
     }
 

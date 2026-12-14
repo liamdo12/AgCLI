@@ -102,16 +102,32 @@ notes tell users how to open an app that is not notarised.
 
 Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
 
-- `settings.json`: created with every default on first launch. ⌘, opens it, and saving
-  applies it at once. It has a section per Settings page:
-  `{ "version": 2, "general": {…}, "appearance": {…}, "tabs": {…}, "keyboard": {…},
-  "notifications": {…}, "claude": {…}, "advanced": {…} }`. Every key, its type and its
-  allowed values are in `assets/settings.schema.json`.
-  - A mistake keeps the previous settings and shows the problem with its line number in
-    the status bar. The app never writes over a broken file.
-  - Keys it doesn't know are kept.
-  - Files from the first version are upgraded once, with the original saved as
+- `settings.json`: every setting, with its default, written on first launch.
+  - **Settings screen:** ⌘, (or ⚙ in the title bar, or AgCLI › Settings…) opens it in
+    place of the terminals. Search by name or keyword. Every change applies at once to
+    all open tabs and is saved within a second. Esc or "Back to terminal" closes it.
+  - **File format:** a section per Settings page:
+    `{ "version": 2, "general": {…}, "appearance": {…}, "tabs": {…}, "keyboard": {…},
+    "notifications": {…}, "claude": {…}, "advanced": {…} }`. Every key, its type and its
+    allowed values are in `assets/settings.schema.json`. Editing the file by hand applies
+    on save too.
+  - **Mistakes:** a mistake keeps the previous settings and shows the problem with its line
+    number in the status bar and on the Settings screen, where "Reset to defaults" copies
+    the broken file to `settings.json.broken.bak` first. The app never writes over a broken
+    file, and keeps keys it doesn't know.
+  - **Upgrades:** files from the first version are upgraded once, with the original saved as
     `settings.json.v1.bak`.
+- `themes/<name>.json` (optional): your own themes, listed on the Appearance page as
+  `custom:<name>`. A theme starts from `"base": "dark"` or `"light"` and overrides colours
+  by name, for example
+  `{ "base": "dark", "colors": { "accent": "#88C0D0", "terminal.background": "#2E3440" } }`.
+  The names are `bg.app`, `bg.chrome`, `bg.sidebar`, `bg.input`, `bg.popover`,
+  `selection.*`, `border.*`, `text.primary|secondary|muted|faint`, `status.*`, `accent`,
+  `terminal.foreground|background|cursor|selection` and `terminal.ansi.0`–`15`.
+- `update-check.json`: when "Check for updates automatically" is on, AgCLI asks GitHub for
+  the latest release at most once a day. The request goes to api.github.com through
+  macOS's `curl` and sends nothing about you. A newer release shows a link in the status
+  bar; nothing is downloaded.
 - `keymap.json` (optional): same format as `assets/keymap.json`; entries replace the
   default for that keystroke and context, and `null` removes one.
 - `session.json`: windows, groups, tabs, layout. Written atomically; the previous version

@@ -37,6 +37,12 @@ pub type TerminalTerm = Term<EventProxy>;
 /// Serialises PTY spawns (see [`TerminalCore::spawn`]).
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
+/// Hold this while starting any other child process, for the same reason as
+/// [`TerminalCore::spawn`] holds it.
+pub fn spawn_lock() -> std::sync::MutexGuard<'static, ()> {
+    SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Grid size in cells plus the cell size in pixels (reported to the PTY).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TermSize {
@@ -240,10 +246,7 @@ impl TerminalCore {
             input: input_tx.clone(),
             size: shared_size.clone(),
         };
-        let config = Config {
-            scrolling_history: options.scrollback_lines,
-            ..Config::default()
-        };
+        let config = grid_config(options.scrollback_lines, options.cursor);
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy)));
         let dirty = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(CoreStats::default());
@@ -318,13 +321,10 @@ impl TerminalCore {
         &self.stats
     }
 
-    /// Changes how many lines of scrollback the grid keeps.
-    pub fn set_scrollback(&self, lines: usize) {
-        let config = Config {
-            scrolling_history: lines,
-            ..Config::default()
-        };
-        self.term.lock().set_options(config);
+    /// Applies settings that live in the grid: scrollback length and the cursor shape
+    /// used until a program asks for another (DECSCUSR).
+    pub fn configure(&self, scrollback: usize, cursor: crate::snapshot::CursorKind) {
+        self.term.lock().set_options(grid_config(scrollback, cursor));
     }
 
     pub fn size(&self) -> TermSize {
@@ -364,6 +364,24 @@ enum Priority {
     Interactive,
     /// Output parsing and reflow: just below the UI.
     Initiated,
+}
+
+fn grid_config(scrollback: usize, cursor: crate::snapshot::CursorKind) -> Config {
+    use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
+    let shape = match cursor {
+        crate::snapshot::CursorKind::Block => CursorShape::Block,
+        crate::snapshot::CursorKind::Beam => CursorShape::Beam,
+        crate::snapshot::CursorKind::Underline => CursorShape::Underline,
+    };
+    Config {
+        scrolling_history: scrollback,
+        default_cursor_style: CursorStyle {
+            shape,
+            blinking: false,
+        },
+        kitty_keyboard: false,
+        ..Config::default()
+    }
 }
 
 fn spawn_thread(name: &str, priority: Priority, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
@@ -561,6 +579,7 @@ mod tests {
             extra_env: HashMap::new(),
             scrollback_lines: 100,
             record_to: None,
+            cursor: crate::snapshot::CursorKind::Block,
         };
         let core = TerminalCore::spawn(options, TermSize::new(40, 10, 8, 16), tx).expect("spawn");
         (core, rx)

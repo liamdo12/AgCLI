@@ -59,6 +59,8 @@ pub struct SpawnOptions {
     pub scrollback_lines: usize,
     /// Write all PTY output with timings to this `.vttrec` file (benchmark fixtures).
     pub record_to: Option<PathBuf>,
+    /// Cursor shape until a program sets one.
+    pub cursor: crate::snapshot::CursorKind,
 }
 
 /// Variables we set for every shell. The rest of the user's environment is inherited.

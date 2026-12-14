@@ -47,7 +47,7 @@ pub(crate) fn render(
             .rounded_full()
             .border_2()
             .border_color(if selected {
-                rgb(theme::text::PRIMARY).into()
+                rgb(theme::text::primary()).into()
             } else {
                 gpui::transparent_black()
             })
@@ -65,17 +65,17 @@ pub(crate) fn render(
             .flex()
             .items_center()
             .rounded(px(theme::radius::BUTTON))
-            .text_color(rgb(if enabled { colour } else { theme::text::FAINT }))
+            .text_color(rgb(if enabled { colour } else { theme::text::faint() }))
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                    .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
             })
             .child(div().flex_1().child(label))
             .when_some(hint, |d, hint| {
-                d.child(div().text_color(rgb(theme::text::FAINT)).child(hint))
+                d.child(div().text_color(rgb(theme::text::faint())).child(hint))
             })
     };
-    let divider = || div().my(px(6.)).h(px(1.)).bg(rgb(theme::border::POPOVER));
+    let divider = || div().my(px(6.)).h(px(1.)).bg(rgb(theme::border::popover()));
 
     let panel = div()
         .id("group-menu")
@@ -86,22 +86,22 @@ pub(crate) fn render(
         .flex_col()
         .gap(px(2.))
         .rounded(px(theme::radius::POPOVER))
-        .bg(rgb(theme::bg::POPOVER))
+        .bg(rgb(theme::bg::popover()))
         .border_1()
-        .border_color(rgb(theme::border::POPOVER))
+        .border_color(rgb(theme::border::popover()))
         .shadow_lg()
         .font_family(theme::font::UI)
         .text_size(px(theme::size::UI_FONT))
-        .text_color(rgb(theme::text::PRIMARY))
+        .text_color(rgb(theme::text::primary()))
         .on_mouse_down_out(cx.listener(|ws, _, window, cx| ws.close_group_menu(window, cx)))
         .child(
             div()
                 .px(px(8.))
                 .py(px(6.))
                 .rounded(px(theme::radius::BUTTON))
-                .bg(rgb(theme::bg::INPUT))
+                .bg(rgb(theme::bg::input()))
                 .border_1()
-                .border_color(rgb(theme::border::CONTROL))
+                .border_color(rgb(theme::border::control()))
                 .child(menu.name.clone()),
         )
         .child(div().py(px(6.)).flex().justify_between().children(swatches))
@@ -111,7 +111,7 @@ pub(crate) fn render(
                 .px(px(8.))
                 .text_size(px(theme::size::UI_FONT_SMALL))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::text::FAINT))
+                .text_color(rgb(theme::text::faint()))
                 .child("New tabs open in"),
         )
         .child(
@@ -121,7 +121,7 @@ pub(crate) fn render(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(icon_el(icon::FOLDER, theme::text::MUTED, 14.))
+                .child(icon_el(icon::FOLDER, theme::text::muted(), 14.))
                 .child(
                     div()
                         .flex_1()
@@ -129,7 +129,7 @@ pub(crate) fn render(
                         .truncate()
                         .font_family(theme::font::TERMINAL)
                         .text_size(px(theme::size::UI_FONT_SMALL))
-                        .text_color(rgb(theme::text::SECONDARY))
+                        .text_color(rgb(theme::text::secondary()))
                         .child(display_path(&g.cwd)),
                 )
                 .child(
@@ -139,9 +139,9 @@ pub(crate) fn render(
                         .py(px(2.))
                         .rounded(px(theme::radius::BUTTON))
                         .border_1()
-                        .border_color(rgb(theme::border::CONTROL))
+                        .border_color(rgb(theme::border::control()))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(theme::selection::FOCUSED_TAB)))
+                        .hover(|s| s.bg(rgb(theme::selection::focused_tab())))
                         .on_click(
                             cx.listener(move |ws, _, window, cx| ws.choose_group_folder(group, window, cx)),
                         )
@@ -154,7 +154,7 @@ pub(crate) fn render(
                 "group-new-tab",
                 "New tab in group".into(),
                 Some("⌘T"),
-                theme::text::PRIMARY,
+                theme::text::primary(),
                 true,
             )
             .on_click(cx.listener(move |ws, _, window, cx| ws.new_tab_in_group(group, window, cx))),
@@ -169,7 +169,7 @@ pub(crate) fn render(
                 }
                 .into(),
                 Some("⌘⇧["),
-                theme::text::PRIMARY,
+                theme::text::primary(),
                 true,
             )
             .on_click(cx.listener(move |ws, _, window, cx| {
@@ -183,7 +183,7 @@ pub(crate) fn render(
                 "group-move-window",
                 "Move group to new window".into(),
                 None,
-                theme::text::PRIMARY,
+                theme::text::primary(),
                 enabled,
             )
             .when(enabled, |d| {
@@ -195,7 +195,7 @@ pub(crate) fn render(
                 "group-ungroup",
                 "Ungroup tabs".into(),
                 None,
-                theme::text::PRIMARY,
+                theme::text::primary(),
                 true,
             )
             .on_click(cx.listener(move |ws, _, window, cx| ws.ungroup(group, window, cx))),
@@ -209,7 +209,7 @@ pub(crate) fn render(
                     if tab_count == 1 { "" } else { "s" }
                 ),
                 None,
-                theme::status::ERROR_TEXT,
+                theme::status::error_text(),
                 true,
             )
             .on_click(cx.listener(move |ws, _, window, cx| ws.close_group(group, window, cx))),

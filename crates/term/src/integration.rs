@@ -197,6 +197,7 @@ mod tests {
             extra_env: env,
             scrollback_lines: 100,
             record_to: None,
+            cursor: crate::snapshot::CursorKind::Block,
         };
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let core = TerminalCore::spawn(options, TermSize::new(80, 24, 8, 16), tx).unwrap();

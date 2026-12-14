@@ -160,12 +160,14 @@ pub fn apply_loaded(loaded: LoadedSettings, cx: &mut App) {
 /// Applies settings to every window and tab at once.
 fn set_in_effect(settings: m::Settings, cx: &mut App) {
     let scrollback = settings.advanced.scrollback.lines();
+    let cursor = crate::terminal_session::cursor_kind(settings.appearance.cursor_shape);
     cx.set_global(Settings(settings));
     for ws in workspaces(cx) {
         for terminal in ws.read(cx).all_terminals() {
-            terminal.read(cx).core().set_scrollback(scrollback);
+            terminal.read(cx).core().configure(scrollback, cursor);
         }
     }
+    crate::appearance::apply(cx);
     cx.refresh_windows();
 }
 
