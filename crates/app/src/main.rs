@@ -50,14 +50,39 @@ fn main() {
                 tracing::error!(%error, "failed to load bundled fonts");
             }
             let data = data_dir();
+            let mut phase = std::time::Instant::now();
+            let mut phases: Vec<(&str, f64)> = Vec::new();
+            let mut mark = |name: &'static str| {
+                phases.push((name, phase.elapsed().as_secs_f64() * 1e3));
+                phase = std::time::Instant::now();
+            };
+            // VTT_DIAGNOSTICS_AT_LAUNCH=1: record frames, stalls and work spans from the
+            // first frame and log them after 5 s (to study start-up cost).
+            if std::env::var_os("VTT_DIAGNOSTICS_AT_LAUNCH").is_some() {
+                diagnostics::set_enabled(true);
+                diagnostics::start_stall_monitor(cx);
+                cx.spawn(async |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                    let samples = diagnostics::take_samples();
+                    let spans = diagnostics::take_spans();
+                    let worst = samples.stall_ms.iter().cloned().fold(0.0, f64::max);
+                    let first: Vec<String> = samples.frame_work_ms.iter().take(5).map(|m| format!("{m:.1}")).collect();
+                    tracing::info!(worst_stall_ms = worst, first_frames_ms = ?first, %spans, "launch diagnostics");
+                    cx.update(|_| diagnostics::set_enabled(false));
+                })
+                .detach();
+            }
+            mark("before settings");
             settings_watch::init(&data, cx);
             ui::appearance::apply(cx);
             ui::updates::check_in_background(&data, cx);
             let (mut store, mut sessions) = SessionStore::load(data.clone(), home_dir());
+            mark("settings, theme, session load");
             if cx.global::<ui::settings::Settings>().general.on_launch == model::settings::OnLaunch::NewTab {
                 sessions = vec![model::Session::new(&mut store.ids, home_dir())];
             }
             cx.set_global(store);
+            mark("on-launch choice");
             // Shell integration scripts live next to the session; shells start without
             // integration if they cannot be written.
             let integration = data.join("shell-integration");
@@ -69,10 +94,12 @@ fn main() {
                 }
             };
             cx.set_global(IntegrationDir(installed));
+            mark("shell integration install");
             cx.on_system_notification_response(notify::handle_response);
 
             let bindings = keymap::load(Some(&data), cx);
             cx.bind_keys(bindings);
+            mark("keymap");
             cx.on_action(|_: &Quit, cx| windows::quit(cx));
             cx.on_action(|_: &OpenSettings, cx| settings_watch::open_settings_file(cx));
             cx.on_action(|_: &ToggleDiagnostics, cx| diagnostics::toggle(cx));
@@ -84,6 +111,7 @@ fn main() {
             })
             .detach();
             cx.set_menus(menus::app_menus(cx));
+            mark("actions+menus");
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -97,8 +125,14 @@ fn main() {
                         windows::open_workspace_window(session, HashMap::new(), cx);
                     }
                     cx.activate(true);
+                    mark("windows");
                 }
                 Mode::Bench(options) => ui::bench::run(options, cx),
+            }
+            drop(mark);
+            if std::env::var_os("VTT_DIAGNOSTICS_AT_LAUNCH").is_some() {
+                let list: Vec<String> = phases.iter().map(|(n, ms)| format!("{n} {ms:.1}ms")).collect();
+                tracing::info!(phases = %list.join(", "), "start-up phases");
             }
         });
 }

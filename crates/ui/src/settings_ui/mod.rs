@@ -3,6 +3,7 @@
 //! applies at once to all open tabs and is saved to settings.json shortly after.
 
 mod controls;
+mod editors;
 mod pages;
 
 use std::time::Duration;
@@ -34,7 +35,7 @@ gpui::actions!(
 /// Sections whose pages are built; the others list their keys and point to settings.json
 /// until their milestone adds controls.
 pub fn section_ready(section: Section) -> bool {
-    matches!(section, Section::General | Section::Appearance)
+    section != Section::ClaudeCode
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +57,16 @@ pub struct SettingsScreen {
     fonts_task: Option<Task<()>>,
     pub(crate) shells: Vec<String>,
     pub(crate) custom_themes: Vec<String>,
+    /// Name fields of the group presets, one per preset.
+    pub(crate) preset_fields: Vec<Entity<TextField>>,
+    preset_subscriptions: Vec<Subscription>,
+    pub(crate) term_field: Option<Entity<TextField>>,
+    /// The user's `keymap.json` entries.
+    pub(crate) user_keymap: Vec<crate::keymap::Entry>,
+    /// The shortcut being recorded (action, context).
+    pub(crate) recording: Option<(String, Option<String>)>,
+    pub(crate) record_message: Option<String>,
+    recorder: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,8 +105,143 @@ impl SettingsScreen {
             fonts_task: None,
             shells: login_shells(),
             custom_themes: crate::appearance::custom_themes(&crate::store::data_dir()),
+            preset_fields: Vec::new(),
+            preset_subscriptions: Vec::new(),
+            term_field: None,
+            user_keymap: crate::keymap::user_entries(&crate::store::data_dir()),
+            recording: None,
+            record_message: None,
+            recorder: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Keeps one name field per group preset (and the TERM field) in step with settings.
+    fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>().0.clone();
+        let presets = &settings.tabs.group_presets;
+        if self.preset_fields.len() != presets.len() {
+            self.preset_fields.clear();
+            self.preset_subscriptions.clear();
+            for (i, preset) in presets.iter().enumerate() {
+                let field = cx.new(|cx| TextField::new(preset.name.clone(), "Preset name", cx));
+                let sub = cx.subscribe_in(&field, window, move |screen, _, event: &TextFieldEvent, _, cx| {
+                    if let TextFieldEvent::Confirmed(name) | TextFieldEvent::Changed(name) = event {
+                        let name = name.trim().to_owned();
+                        if name.is_empty() {
+                            return;
+                        }
+                        screen.change_quietly(cx, |s| {
+                            if let Some(p) = s.tabs.group_presets.get_mut(i) {
+                                p.name = name;
+                            }
+                        });
+                    }
+                });
+                self.preset_fields.push(field);
+                self.preset_subscriptions.push(sub);
+            }
+        }
+        if self.term_field.is_none() {
+            let field = cx.new(|cx| TextField::new(settings.advanced.term.clone(), "xterm-256color", cx));
+            let sub = cx.subscribe_in(&field, window, |screen, _, event: &TextFieldEvent, _, cx| {
+                if let TextFieldEvent::Confirmed(term) = event {
+                    screen.set_path("advanced.term", Value::String(term.trim().to_owned()), cx);
+                }
+            });
+            self.term_field = Some(field);
+            self.preset_subscriptions.push(sub);
+        }
+    }
+
+    /// Records the next key press as the shortcut for `action`. The key is taken before
+    /// any binding sees it, so pressing ⌘T doesn't open a tab.
+    pub(crate) fn start_recording(
+        &mut self,
+        action: String,
+        context: Option<String>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording = Some((action, context));
+        self.record_message = None;
+        let screen = cx.entity().downgrade();
+        self.recorder = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+            let keystroke = event.keystroke.clone();
+            if keystroke.is_modifier_key() {
+                return;
+            }
+            cx.stop_propagation();
+            let _ = screen.update(cx, |s, cx| s.finish_recording(&keystroke, cx));
+        }));
+        cx.notify();
+    }
+
+    fn finish_recording(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some((action, context)) = self.recording.clone() else {
+            return;
+        };
+        let text = keystroke.unparse(gpui::OperatingSystem::Mac);
+        if text == "escape" {
+            self.stop_recording(cx);
+            return;
+        }
+        if let Some(reason) = crate::keymap::reserved(&text) {
+            self.record_message = Some(format!(
+                "{} can't be used: {reason}.",
+                crate::keymap::display(&text)
+            ));
+            cx.notify();
+            return;
+        }
+        let defaults = crate::keymap::defaults();
+        let merged = crate::keymap::merge(defaults.clone(), self.user_keymap.clone());
+        if let Some(other) = crate::keymap::conflict(&merged, &text, &action, context.as_deref()) {
+            let other_label = crate::keymap::Shortcut {
+                action: other.action.clone().unwrap_or_default(),
+                context: other.context.clone(),
+                keystrokes: Vec::new(),
+            }
+            .label();
+            self.record_message = Some(format!(
+                "{} is already used by {other_label}. Press another key, or Esc.",
+                crate::keymap::display(&text)
+            ));
+            cx.notify();
+            return;
+        }
+        crate::keymap::rebind(
+            &defaults,
+            &mut self.user_keymap,
+            &action,
+            context.as_deref(),
+            &text,
+        );
+        self.save_keymap(cx);
+        self.stop_recording(cx);
+    }
+
+    fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.recording = None;
+        self.recorder = None;
+        cx.notify();
+    }
+
+    pub(crate) fn reset_shortcut(&mut self, action: &str, context: Option<&str>, cx: &mut Context<Self>) {
+        crate::keymap::reset(&crate::keymap::defaults(), &mut self.user_keymap, action, context);
+        self.save_keymap(cx);
+    }
+
+    fn save_keymap(&mut self, cx: &mut Context<Self>) {
+        let dir = crate::store::data_dir();
+        self.record_message = match crate::keymap::write_user(&dir, &self.user_keymap) {
+            Ok(()) => {
+                crate::keymap::reload(&dir, cx);
+                None
+            }
+            Err(error) => Some(format!("Could not save keymap.json: {error}")),
+        };
+        cx.notify();
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -107,6 +253,15 @@ impl SettingsScreen {
         self.section = section;
         self.open_dropdown = None;
         cx.notify();
+    }
+
+    /// Like [`Self::change`] but without the toast (typing in a name field).
+    pub(crate) fn change_quietly(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut model::settings::Settings),
+    ) {
+        let _ = settings_watch::update(cx, change);
     }
 
     /// Applies a change made with a control and shows the confirmation.
@@ -410,15 +565,10 @@ impl Render for SettingsScreen {
                     .on_click(|_, _, cx| settings_watch::open_settings_file(cx)),
             );
 
+        self.sync_fields(window, cx);
         let settings = cx.global::<Settings>().0.clone();
-        let state = pages::PageState {
-            open_dropdown: self.open_dropdown,
-            fonts: self.fonts.clone(),
-            shells: self.shells.clone(),
-            custom_themes: self.custom_themes.clone(),
-        };
         let (title, description, cards) = if searching {
-            let cards = pages::search_results(&query, &settings, &state, window, cx);
+            let cards = pages::search_results(&query, &settings, self, window, cx);
             let title = if cards.is_empty() {
                 "No settings match"
             } else {
@@ -430,7 +580,7 @@ impl Render for SettingsScreen {
             (
                 section.title(),
                 section.description(),
-                pages::page(section, &settings, &state, window, cx),
+                pages::page(section, &settings, self, window, cx),
             )
         };
 

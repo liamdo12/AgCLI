@@ -11,12 +11,17 @@ use crate::session::{GroupColor, Session, SplitRatios, Tab, TabStatus};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Open a new tab at the end of `group` (or of the ungrouped tabs) and show it in
-    /// the focused panel.
+    /// Open a new tab and show it in the focused panel. It goes right after `after` when
+    /// given (and in the same group), otherwise at the end of `group` (or of the
+    /// ungrouped tabs).
     NewTab {
         group: Option<GroupId>,
         cwd: PathBuf,
+        after: Option<TabId>,
     },
+    /// Change how many tabs may be on screen (1..=4); extra panels are taken off the
+    /// screen, keeping the focused one.
+    SetMaxShown(usize),
     /// Close a tab and stop its process. Closing the last tab closes the window.
     CloseTab(TabId),
     /// Clicking a tab: focus it if it is on screen, otherwise show it in the focused panel.
@@ -135,7 +140,8 @@ impl std::error::Error for ModelError {}
 impl Session {
     pub fn apply(&mut self, command: Command, ids: &mut IdGen) -> Result<Vec<Effect>, ModelError> {
         let effects = match command {
-            Command::NewTab { group, cwd } => self.new_tab(group, cwd, ids)?,
+            Command::NewTab { group, cwd, after } => self.new_tab(group, cwd, after, ids)?,
+            Command::SetMaxShown(n) => self.set_max_shown(n),
             Command::CloseTab(tab) => self.close_tab(tab)?,
             Command::Activate(tab) => self.activate(tab)?,
             Command::SetTitle { tab, title } => {
@@ -207,10 +213,30 @@ impl Session {
         Ok(effects)
     }
 
+    fn set_max_shown(&mut self, n: usize) -> Vec<Effect> {
+        self.max_shown = n.clamp(1, crate::MAX_SHOWN);
+        let focused = self.layout.focused;
+        let mut changed = false;
+        while self.layout.shown.len() > self.max_shown {
+            // Take off the last panel that isn't focused.
+            let Some(i) = self.layout.shown.iter().rposition(|t| *t != focused) else {
+                break;
+            };
+            self.layout.shown.remove(i);
+            changed = true;
+        }
+        if changed {
+            vec![Effect::Persist]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn new_tab(
         &mut self,
         group: Option<GroupId>,
         cwd: PathBuf,
+        after: Option<TabId>,
         ids: &mut IdGen,
     ) -> Result<Vec<Effect>, ModelError> {
         if let Some(g) = group
@@ -219,14 +245,19 @@ impl Session {
             return Err(ModelError::UnknownGroup(g));
         }
         let id = ids.tab();
-        // Last position of the group's block, or the very end for ungrouped tabs.
-        let index = match group {
-            Some(g) => self
+        // Right after `after` (same group only, so groups stay contiguous); otherwise the
+        // last position of the group's block, or the very end for ungrouped tabs.
+        let after_index = after
+            .and_then(|a| self.tab_index(a))
+            .filter(|&i| self.tabs[i].group == group);
+        let index = match (after_index, group) {
+            (Some(i), _) => i + 1,
+            (None, Some(g)) => self
                 .tabs
                 .iter()
                 .rposition(|t| t.group == Some(g))
                 .map_or(self.tabs.len(), |i| i + 1),
-            None => self.tabs.len(),
+            (None, None) => self.tabs.len(),
         };
         self.tabs.insert(
             index,
@@ -339,6 +370,7 @@ mod tests {
                 Command::NewTab {
                     group: None,
                     cwd: "/home".into(),
+                    after: None,
                 },
                 &mut ids,
             )
@@ -368,6 +400,7 @@ mod tests {
                 Command::NewTab {
                     group: None,
                     cwd: "/tmp".into(),
+                    after: None,
                 },
                 &mut ids,
             )
@@ -405,6 +438,7 @@ mod tests {
             Command::NewTab {
                 group: Some(g),
                 cwd: "/api".into(),
+                after: None,
             },
             &mut ids,
         )
@@ -422,6 +456,7 @@ mod tests {
             Command::NewTab {
                 group: Some(GroupId(99)),
                 cwd: "/".into(),
+                after: None,
             },
             &mut ids,
         );
@@ -607,6 +642,7 @@ mod tests {
                 0 => Command::NewTab {
                     group: None,
                     cwd: "/".into(),
+                    after: None,
                 },
                 1 => Command::CloseTab(pick(&s, next(64))),
                 2 => Command::Activate(pick(&s, next(64))),
@@ -667,10 +703,51 @@ mod tests {
                 focused: TabId(3),
                 ratios: SplitRatios::default(),
             },
+            max_shown: crate::MAX_SHOWN,
         };
         s.repair(&mut ids, "/home".into());
         assert_eq!(s.check(), Ok(()));
         assert_eq!(s.tabs[0].id, TabId(11));
+    }
+
+    #[test]
+    fn new_tab_can_go_right_after_the_focused_tab() {
+        let (mut s, mut ids) = session_with(3);
+        let first = s.tabs[0].id;
+        s.apply(Command::Activate(first), &mut ids).unwrap();
+        s.apply(
+            Command::NewTab {
+                group: None,
+                cwd: "/tmp".into(),
+                after: Some(first),
+            },
+            &mut ids,
+        )
+        .unwrap();
+        assert_eq!(s.tabs.len(), 4);
+        assert_eq!(
+            s.tabs[1].cwd,
+            std::path::PathBuf::from("/tmp"),
+            "placed after the focused tab"
+        );
+        assert_eq!(s.check(), Ok(()));
+    }
+
+    #[test]
+    fn lowering_max_shown_hides_extra_panels_but_keeps_focus() {
+        let (mut s, mut ids) = session_with(4);
+        while s.can_show_beside() {
+            s.apply(Command::ShowBeside(None), &mut ids).unwrap();
+        }
+        assert_eq!(s.layout.shown.len(), 4);
+        let focused = s.layout.focused;
+        s.apply(Command::SetMaxShown(2), &mut ids).unwrap();
+        assert_eq!(s.layout.shown.len(), 2);
+        assert!(s.layout.shown.contains(&focused));
+        assert!(!s.can_show_beside(), "the limit holds");
+        s.apply(Command::SetMaxShown(9), &mut ids).unwrap();
+        assert_eq!(s.max_shown, crate::MAX_SHOWN, "clamped");
+        assert_eq!(s.check(), Ok(()));
     }
 }
 
@@ -686,6 +763,7 @@ mod bell_tests {
             Command::NewTab {
                 group: None,
                 cwd: "/".into(),
+                after: None,
             },
             &mut ids,
         )

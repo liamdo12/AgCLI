@@ -35,6 +35,7 @@ fn open(cx: &mut TestAppContext, tabs: usize) -> (Harness, Entity<Workspace>, &m
                     Command::NewTab {
                         group: None,
                         cwd: cwd.clone(),
+                        after: None,
                     },
                     &mut store.ids,
                 )
@@ -793,10 +794,146 @@ fn pages_not_built_yet_say_so(cx: &mut TestAppContext) {
     let (_h, _ws, cx, _dir) = open_with_settings(cx);
     cx.simulate_keystrokes("cmd-,");
     cx.run_until_parked();
-    click(cx, "section-Keyboard");
+    click(cx, "section-ClaudeCode");
     cx.run_until_parked();
     assert!(cx.debug_bounds("coming-next").is_some());
     click(cx, "back-to-terminal");
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-screen").is_none());
+}
+
+fn open_settings_section(cx: &mut VisualTestContext, section: &str) {
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    click(cx, &format!("section-{section}"));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn most_tabs_on_screen_trims_the_layout(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    for _ in 0..3 {
+        cx.simulate_keystrokes("cmd-t");
+        cx.simulate_keystrokes("cmd-d");
+    }
+    cx.run_until_parked();
+    assert!(session(&ws, cx).layout.shown.len() >= 3);
+    open_settings_section(cx, "TabsGroups");
+    click(cx, "max-shown-2");
+    cx.run_until_parked();
+    let s = session(&ws, cx);
+    assert_eq!(s.max_shown, 2);
+    assert_eq!(s.layout.shown.len(), 2, "extra panels go off screen");
+    assert!(!s.can_show_beside());
+}
+
+#[gpui::test]
+fn group_presets_are_offered_for_new_groups(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    open_settings_section(cx, "TabsGroups");
+    click(cx, "preset-add");
+    cx.run_until_parked();
+    let presets = settings_now(cx).tabs.group_presets;
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].name, "Preset 1");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    ws.update_in(cx, |ws, window, cx| ws.new_group(window, cx));
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |ws, _| ws.palette.as_ref().map(|p| p.mode))
+            == Some(crate::palette::PaletteMode::NewGroup),
+        "with presets, New group asks which one"
+    );
+    ws.update_in(cx, |ws, window, cx| {
+        ws.run_palette_item(crate::palette::PaletteItem::Preset(Some(0)), window, cx)
+    });
+    cx.run_until_parked();
+    let s = session(&ws, cx);
+    let group = s.groups.last().expect("a group was made");
+    assert_eq!(group.name, "Preset 1");
+    assert_eq!(group.color, presets[0].color);
+}
+
+#[gpui::test]
+fn shortcuts_can_be_recorded_and_reset(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    open_settings_section(cx, "Keyboard");
+    // The row may be below the visible part of the page; start recording as its button does.
+    let screen = ws
+        .read_with(cx, |ws, _| ws.settings_screen.as_ref().map(|(s, _)| s.clone()))
+        .unwrap();
+    screen.update_in(cx, |s, window, cx| {
+        s.start_recording("workspace::NewTab".into(), None, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("key-recorder").is_some());
+
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("record-message").is_some(),
+        "plain keys are refused"
+    );
+    cx.simulate_keystrokes("cmd-k");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("record-message").is_some(),
+        "keys used by another action are refused"
+    );
+    let tabs_before = session(&ws, cx).tabs.len();
+    cx.simulate_keystrokes("cmd-y");
+    cx.run_until_parked();
+    assert_eq!(
+        session(&ws, cx).tabs.len(),
+        tabs_before,
+        "recording doesn't run the shortcut"
+    );
+    assert!(cx.debug_bounds("key-recorder").is_none());
+    let file =
+        std::fs::read_to_string(crate::store::data_dir().join(crate::keymap::USER_FILE)).unwrap_or_default();
+    assert!(file.contains("\"cmd-y\": \"workspace::NewTab\""), "{file}");
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-y");
+    cx.run_until_parked();
+    assert_eq!(
+        session(&ws, cx).tabs.len(),
+        tabs_before + 1,
+        "the new shortcut works at once"
+    );
+
+    open_settings_section(cx, "Keyboard");
+    let screen = ws
+        .read_with(cx, |ws, _| ws.settings_screen.as_ref().map(|(s, _)| s.clone()))
+        .unwrap();
+    screen.update(cx, |s, cx| s.reset_shortcut("workspace::NewTab", None, cx));
+    cx.run_until_parked();
+    let file =
+        std::fs::read_to_string(crate::store::data_dir().join(crate::keymap::USER_FILE)).unwrap_or_default();
+    assert!(
+        !file.contains("workspace::NewTab"),
+        "reset removes the change: {file}"
+    );
+}
+
+#[gpui::test]
+fn diagnostics_switch_shows_the_overlay(cx: &mut TestAppContext) {
+    let (_h, _ws, cx, _dir) = open_with_settings(cx);
+    open_settings_section(cx, "Advanced");
+    click(cx, "switch-advanced.diagnostics");
+    cx.run_until_parked();
+    assert!(settings_now(cx).advanced.diagnostics);
+    assert!(cx.update(|_, cx| {
+        cx.try_global::<crate::diagnostics::DiagnosticsOverlay>()
+            .is_some_and(|o| o.0)
+    }));
+    click(cx, "switch-advanced.diagnostics");
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| {
+        cx.try_global::<crate::diagnostics::DiagnosticsOverlay>()
+            .is_some_and(|o| o.0)
+    }));
 }

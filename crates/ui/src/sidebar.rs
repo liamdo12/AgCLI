@@ -132,7 +132,7 @@ pub(crate) fn render(
         .on_action(cx.listener(cancel))
         .on_action(cx.listener(expand))
         .on_action(cx.listener(collapse))
-        .w(px(theme::size::SIDEBAR))
+        .w(px(crate::workspace::sidebar_width(cx)))
         .flex_none()
         .h_full()
         .flex()
@@ -220,7 +220,7 @@ fn group_header(
 ) -> impl IntoElement {
     let id = group.id;
     let colour = group_hex(group.color);
-    let signals = workspace.session.group_signals(id);
+    let signals = crate::settings::group_signals(&workspace.session, id, cx);
     let keyboard_cursor = cursor == Some(SidebarItem::Group(id));
     let name: SharedString = if group.name.is_empty() {
         "Group".into()
@@ -417,7 +417,8 @@ fn tab_row(
     let slot = (layout.shown.len() > 1)
         .then(|| layout.shown.iter().position(|t| *t == id))
         .flatten();
-    let can_show_beside = !shown && layout.shown.len() < model::MAX_SHOWN;
+    let can_show_beside = !shown && layout.shown.len() < workspace.session.max_shown;
+    let show_status = crate::settings::status_icons(cx);
     let accent = crate::tab_area::accent_for(workspace, id);
     let row_group: SharedString = format!("tab-row-{}", id.0).into();
     let dragged = DraggedTab {
@@ -478,7 +479,7 @@ fn tab_row(
                         ws.open_tab_menu(id, e.position, cx)
                     }),
                 )
-                .child(status_icon(tab.status))
+                .when(show_status, |row| row.child(status_icon(tab.status)))
                 .child(match workspace.renaming.as_ref().filter(|r| r.tab == id) {
                     // Editing the name in place: Enter saves, Esc cancels.
                     Some(rename) => div()

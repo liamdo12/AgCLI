@@ -244,6 +244,7 @@ mod tests {
                 Command::NewTab {
                     group: None,
                     cwd: "/h".into(),
+                    after: None,
                 },
                 &mut ids,
             )
@@ -609,6 +610,7 @@ mod tests {
                 0 => Command::NewTab {
                     group: group(&s, next(8)).filter(|_| next(2) == 0),
                     cwd: "/".into(),
+                    after: None,
                 },
                 1 => Command::CloseTab(tab(&s, next(64))),
                 2 => Command::Activate(tab(&s, next(64))),

@@ -274,9 +274,20 @@ pub struct DiagnosticsOverlay(pub bool);
 
 impl Global for DiagnosticsOverlay {}
 
-/// Turns the overlay (and the probes behind it) on or off in every window.
+/// ⌥⌘D: flips Settings › Advanced › Performance diagnostics (saved), which then shows
+/// or hides the overlay. If settings.json can't be written, it flips for this run only.
 pub fn toggle(cx: &mut App) {
     let on = !cx.try_global::<DiagnosticsOverlay>().is_some_and(|o| o.0);
+    if crate::settings_watch::update(cx, |s| s.advanced.diagnostics = on).is_err() {
+        set_overlay(on, cx);
+    }
+}
+
+/// Shows or hides the overlay (and starts or stops the probes behind it).
+pub fn set_overlay(on: bool, cx: &mut App) {
+    if cx.try_global::<DiagnosticsOverlay>().is_some_and(|o| o.0) == on {
+        return;
+    }
     let was_enabled = enabled();
     set_enabled(on);
     if on && !was_enabled {

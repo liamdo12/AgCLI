@@ -1,5 +1,6 @@
-//! Bell notifications: a macOS notification and one Dock bounce when a hidden tab
-//! rings its bell. Clicking the notification opens that tab.
+//! Notifications for tabs that are not on screen: a bell, or a long command finishing.
+//! Each posts a macOS notification (clicking it opens the tab) and bounces the Dock once,
+//! as allowed by Settings › Notifications.
 
 use gpui::{App, SystemNotification, SystemNotificationResponse};
 use model::TabId;
@@ -20,23 +21,65 @@ pub fn parse_tag(tag: &str) -> Option<(WindowKey, TabId)> {
     parts.next().is_none().then_some((window, TabId(tab)))
 }
 
-pub fn bell(window: WindowKey, tab: TabId, title: &str, detail: &str, cx: &mut App) {
-    if !cx
+/// What happened in the hidden tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Bell,
+    /// A command that ran at least the configured time finished.
+    LongCommandDone {
+        seconds: u64,
+        exit_code: Option<i32>,
+    },
+}
+
+/// Title of the notification for an event in tab `title`.
+pub fn headline(event: &Event, title: &str) -> String {
+    match event {
+        Event::Bell => format!("Bell in {title}"),
+        Event::LongCommandDone {
+            seconds,
+            exit_code: None | Some(0),
+        } => {
+            format!("Finished in {title} after {}", duration(*seconds))
+        }
+        Event::LongCommandDone {
+            seconds,
+            exit_code: Some(code),
+        } => {
+            format!("Failed in {title} (exit {code}) after {}", duration(*seconds))
+        }
+    }
+}
+
+fn duration(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds} s"),
+        60..=3599 => format!("{} min {} s", seconds / 60, seconds % 60),
+        _ => format!("{} h {} min", seconds / 3600, (seconds % 3600) / 60),
+    }
+}
+
+pub fn notify(window: WindowKey, tab: TabId, event: Event, title: &str, detail: &str, cx: &mut App) {
+    let n = cx
         .try_global::<Settings>()
-        .cloned()
-        .unwrap_or_default()
-        .notifications
-        .bell_hidden
-    {
+        .map(|s| s.notifications.clone())
+        .unwrap_or_default();
+    let allowed = match event {
+        Event::Bell => n.bell_hidden,
+        Event::LongCommandDone { .. } => n.long_command,
+    };
+    if !allowed {
         return;
     }
     cx.show_system_notification(SystemNotification {
         tag: tag(window, tab).into(),
-        title: format!("Bell in {title}").into(),
+        title: headline(&event, title).into(),
         body: detail.to_owned().into(),
         actions: Vec::new(),
     });
-    crate::macos::request_user_attention();
+    if n.bounce_dock {
+        crate::macos::request_user_attention();
+    }
 }
 
 /// Brings the tab's window forward and opens the tab.
@@ -65,6 +108,24 @@ pub fn handle_response(response: SystemNotificationResponse, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headlines_say_what_happened() {
+        assert_eq!(headline(&Event::Bell, "build"), "Bell in build");
+        let done = Event::LongCommandDone {
+            seconds: 75,
+            exit_code: Some(0),
+        };
+        assert_eq!(headline(&done, "build"), "Finished in build after 1 min 15 s");
+        let failed = Event::LongCommandDone {
+            seconds: 7300,
+            exit_code: Some(2),
+        };
+        assert_eq!(
+            headline(&failed, "build"),
+            "Failed in build (exit 2) after 2 h 1 min"
+        );
+    }
 
     #[test]
     fn tags_round_trip() {

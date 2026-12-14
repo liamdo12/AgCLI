@@ -141,8 +141,37 @@ impl Workspace {
     }
 
     /// Footer "New group" / Shell ▸ New Group: a group with a new tab, menu open to name it.
+    /// "New group": with presets saved, the palette offers them (and an empty group);
+    /// otherwise an empty group is created at once.
     pub(crate) fn new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.focused_cwd(cx).unwrap_or_else(home_dir);
+        let has_presets = cx
+            .try_global::<crate::settings::Settings>()
+            .is_some_and(|s| !s.tabs.group_presets.is_empty());
+        if has_presets && self.palette.as_ref().map(|p| p.mode) != Some(crate::palette::PaletteMode::NewGroup)
+        {
+            return self.open_palette(crate::palette::PaletteMode::NewGroup, window, cx);
+        }
+        self.new_group_from_preset(None, window, cx);
+    }
+
+    /// Creates a group with one tab, from preset `index` (or an empty group for `None`).
+    pub(crate) fn new_group_from_preset(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let preset = index.and_then(|i| {
+            cx.try_global::<crate::settings::Settings>()
+                .and_then(|s| s.tabs.group_presets.get(i).cloned())
+        });
+        let cwd = preset
+            .as_ref()
+            .and_then(|p| p.folder.clone())
+            .filter(|f| f.is_dir())
+            .or_else(|| self.focused_cwd(cx))
+            .unwrap_or_else(home_dir);
+        self.pending_preset = preset;
         self.apply(Command::NewGroupWithTab { cwd }, window, cx);
     }
 
@@ -236,6 +265,7 @@ impl Workspace {
             Command::NewTab {
                 group: Some(group),
                 cwd,
+                after: None,
             },
             window,
             cx,

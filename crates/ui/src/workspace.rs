@@ -84,6 +84,10 @@ pub struct Workspace {
     pub(crate) renaming: Option<crate::tab_menu::InlineRename>,
     /// The Settings screen, shown instead of the tab area while open.
     pub(crate) settings_screen: Option<(Entity<crate::settings_ui::SettingsScreen>, Subscription)>,
+    /// The preset to apply to the group being created.
+    pub(crate) pending_preset: Option<model::settings::GroupPreset>,
+    /// When each tab's current command started (long-command notifications).
+    running_since: HashMap<TabId, std::time::Instant>,
 }
 
 impl Workspace {
@@ -115,13 +119,20 @@ impl Workspace {
             group_offer: None,
             group_menu: None,
             palette: None,
-            rail: false,
+            rail: cx
+                .try_global::<Settings>()
+                .is_some_and(|s| s.tabs.start_collapsed),
             rail_toggles: 0,
             tab_menu: None,
             renaming: None,
             settings_screen: None,
+            pending_preset: None,
+            running_since: HashMap::new(),
             _settings_observers: vec![
-                cx.observe_global::<Settings>(|_, cx| cx.notify()),
+                cx.observe_global::<Settings>(|ws, cx| {
+                    ws.sync_max_shown(cx);
+                    cx.notify()
+                }),
                 cx.observe_global::<crate::settings::SettingsProblem>(|_, cx| cx.notify()),
                 cx.observe_global::<crate::diagnostics::DiagnosticsOverlay>(|ws, cx| {
                     ws.update_diagnostics_refresh(cx)
@@ -134,6 +145,9 @@ impl Workspace {
             diag_refresh: None,
         };
         workspace.update_diagnostics_refresh(cx);
+        workspace.session.max_shown = cx
+            .try_global::<Settings>()
+            .map_or(model::MAX_SHOWN, |s| usize::from(s.tabs.max_on_screen));
         let tabs: Vec<(TabId, PathBuf)> = workspace
             .session
             .tabs
@@ -176,7 +190,31 @@ impl Workspace {
                     return;
                 }
                 Effect::Persist => SessionStore::update(cx, self.key, &self.session),
-                Effect::GroupCreated(group) => self.open_group_menu(group, window, cx),
+                Effect::GroupCreated(group) => match self.pending_preset.take() {
+                    // A group made from a preset gets its name, colour and folder.
+                    Some(preset) => {
+                        self.apply(
+                            Command::RenameGroup {
+                                group,
+                                name: preset.name,
+                            },
+                            window,
+                            cx,
+                        );
+                        self.apply(
+                            Command::RecolorGroup {
+                                group,
+                                color: preset.color,
+                            },
+                            window,
+                            cx,
+                        );
+                        if let Some(cwd) = preset.folder {
+                            self.apply(Command::SetGroupCwd { group, cwd }, window, cx);
+                        }
+                    }
+                    None => self.open_group_menu(group, window, cx),
+                },
                 Effect::OpenWindow(new) => {
                     // Running terminals move with their tabs; nothing is restarted.
                     let mut moving = HashMap::new();
@@ -226,6 +264,34 @@ impl Workspace {
         self.terminals.insert(tab, terminal);
     }
 
+    /// Notifies when a command that ran long enough finishes in a tab that isn't on screen.
+    fn track_long_command(&mut self, tab: TabId, status: term::status::Status, cx: &mut Context<Self>) {
+        use term::status::Status;
+        match status {
+            Status::Running => {
+                self.running_since.insert(tab, std::time::Instant::now());
+            }
+            Status::Done | Status::Error { .. } | Status::Idle => {
+                let Some(started) = self.running_since.remove(&tab) else {
+                    return;
+                };
+                let seconds = started.elapsed().as_secs();
+                let min = u64::from(cx.global::<Settings>().notifications.long_command_seconds);
+                if seconds < min || self.session.is_shown(tab) || status == Status::Idle {
+                    return;
+                }
+                let Some(t) = self.session.tab(tab) else { return };
+                let title = display_title(t);
+                let exit_code = match status {
+                    Status::Error { code } => Some(code),
+                    _ => Some(0),
+                };
+                let event = crate::notify::Event::LongCommandDone { seconds, exit_code };
+                crate::notify::notify(self.key, tab, event, &title, &display_path(&t.cwd), cx);
+            }
+        }
+    }
+
     fn on_session_event(
         &mut self,
         tab: TabId,
@@ -244,14 +310,17 @@ impl Workspace {
                         .and_then(|g| self.session.group(g))
                         .map(|g| format!("{} · {}", g.name, display_path(&t.cwd)))
                         .unwrap_or_else(|| display_path(&t.cwd));
-                    crate::notify::bell(self.key, tab, &title, &detail, cx);
+                    crate::notify::notify(self.key, tab, crate::notify::Event::Bell, &title, &detail, cx);
                 }
                 Command::Bell(tab)
             }
-            SessionEvent::StatusChanged(status) => Command::SetStatus {
-                tab,
-                status: tab_status(*status),
-            },
+            SessionEvent::StatusChanged(status) => {
+                self.track_long_command(tab, *status, cx);
+                Command::SetStatus {
+                    tab,
+                    status: tab_status(*status),
+                }
+            }
             // The exit code arrives as a status change; the view shows the restart hint.
             SessionEvent::Exited(_) => return,
             SessionEvent::TitleChanged => {
@@ -379,7 +448,11 @@ impl Workspace {
                 .unwrap_or_else(home_dir),
             model::settings::NewTabFolder::CurrentFolder => self.focused_cwd(cx).unwrap_or_else(home_dir),
         };
-        self.apply(Command::NewTab { group, cwd }, window, cx);
+        let after = match cx.global::<Settings>().tabs.new_tab_placement {
+            model::settings::NewTabPlacement::AfterFocused => Some(focused.id),
+            model::settings::NewTabPlacement::EndOfGroup => None,
+        };
+        self.apply(Command::NewTab { group, cwd, after }, window, cx);
         self.focus_terminal(window, cx);
     }
 
@@ -398,9 +471,9 @@ impl Workspace {
     /// (skipped when macOS "Reduce motion" is on).
     fn render_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (from, to) = if self.rail {
-            (theme::size::SIDEBAR, theme::size::RAIL)
+            (sidebar_width(cx), theme::size::RAIL)
         } else {
-            (theme::size::RAIL, theme::size::SIDEBAR)
+            (theme::size::RAIL, sidebar_width(cx))
         };
         let content = if self.rail {
             crate::rail::render(self, cx).into_any_element()
@@ -478,6 +551,22 @@ impl Workspace {
         self.terminal(tab.id)
             .and_then(|s| s.read(cx).cwd().cloned())
             .or_else(|| Some(tab.cwd.clone()))
+    }
+
+    /// Applies "Most tabs on screen" when the setting changes (extra panels are hidden).
+    fn sync_max_shown(&mut self, cx: &mut Context<Self>) {
+        let wanted = cx
+            .try_global::<Settings>()
+            .map_or(model::MAX_SHOWN, |s| usize::from(s.tabs.max_on_screen));
+        if wanted == self.session.max_shown {
+            return;
+        }
+        let effects = cx.update_global::<SessionStore, _>(|store, _| {
+            self.session.apply(Command::SetMaxShown(wanted), &mut store.ids)
+        });
+        if effects.is_ok_and(|e| !e.is_empty()) {
+            SessionStore::update(cx, self.key, &self.session);
+        }
     }
 
     pub(crate) fn session(&self) -> &Session {
@@ -695,6 +784,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &JumpToTab9, window, cx| ws.jump_to(9, window, cx)))
             .child(title_bar(TitleBarState {
                 shown: self.session.layout.shown.len(),
+                max: self.session.max_shown,
                 can_show_beside: self.session.can_show_beside(),
             }))
             .child(
@@ -723,6 +813,13 @@ impl Render for Workspace {
                 root.child(crate::diagnostics::overlay(&lines))
             })
     }
+}
+
+/// Sidebar width from Settings › Tabs & groups.
+pub(crate) fn sidebar_width(cx: &gpui::App) -> f32 {
+    cx.try_global::<Settings>()
+        .map(|s| s.tabs.sidebar_width)
+        .unwrap_or(theme::size::SIDEBAR)
 }
 
 /// Title shown in the sidebar row and title bar.

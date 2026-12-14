@@ -148,6 +148,7 @@ mod tests {
             Command::NewTab {
                 group: None,
                 cwd: "/tmp".into(),
+                after: None,
             },
             &mut ids,
         )

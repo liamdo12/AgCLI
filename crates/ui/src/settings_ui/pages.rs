@@ -10,22 +10,18 @@ use serde_json::Value;
 use theme::Palette;
 
 use super::controls::{self, card, handler, row};
-use super::{SettingsScreen, generic_control, matches_query, section_ready};
+use super::{SettingsScreen, editors, generic_control, matches_query, section_ready};
 use crate::settings::SettingsProblem;
-
-/// Screen state the pages read (copied so pages don't borrow the screen).
-pub struct PageState {
-    pub open_dropdown: Option<&'static str>,
-    pub fonts: Option<Vec<String>>,
-    pub shells: Vec<String>,
-    pub custom_themes: Vec<String>,
-}
 
 /// One card: a title and the settings (or special items) in it.
 enum Item {
     Setting(&'static str),
     Preview,
     Themes,
+    Presets,
+    Shortcuts,
+    SettingsFile,
+    Note(&'static str),
 }
 
 fn cards(section: Section) -> Vec<(&'static str, Vec<Item>)> {
@@ -68,14 +64,92 @@ fn cards(section: Section) -> Vec<(&'static str, Vec<Item>)> {
                 ],
             ),
         ],
-        _ => Vec::new(),
+        Section::TabsGroups => vec![
+            (
+                "Tab bar",
+                vec![
+                    Setting("tabs.position"),
+                    Setting("tabs.hoverPreview"),
+                    Setting("tabs.previewShowsOutput"),
+                    Setting("tabs.previewDelay"),
+                ],
+            ),
+            (
+                "Layout",
+                vec![
+                    Setting("tabs.maxOnScreen"),
+                    Setting("tabs.newTabPlacement"),
+                    Setting("tabs.statusIcons"),
+                    Setting("tabs.sidebarWidth"),
+                    Setting("tabs.startCollapsed"),
+                ],
+            ),
+            ("Group presets", vec![Presets]),
+        ],
+        Section::Keyboard => vec![
+            (
+                "Keys",
+                vec![
+                    Setting("keyboard.optionAsMeta"),
+                    Setting("keyboard.secureKeyboardEntry"),
+                ],
+            ),
+            ("Shortcuts", vec![Shortcuts]),
+        ],
+        Section::Notifications => vec![(
+            "When a tab is not on screen",
+            vec![
+                Setting("notifications.bellHidden"),
+                Setting("notifications.bounceDock"),
+                Setting("notifications.longCommand"),
+                Setting("notifications.longCommandSeconds"),
+                Setting("notifications.collapsedGroupAttention"),
+            ],
+        )],
+        Section::Advanced => vec![
+            (
+                "Back up and move settings",
+                vec![Note(
+                    "Export and Import of your settings arrive in an upcoming update.",
+                )],
+            ),
+            (
+                "Scrollback",
+                vec![Setting("advanced.scrollback"), Setting("advanced.memoryCapMb")],
+            ),
+            (
+                "Terminal",
+                vec![Setting("advanced.term"), Setting("advanced.shellIntegration")],
+            ),
+            ("Diagnostics", vec![Setting("advanced.diagnostics")]),
+            ("Settings file", vec![SettingsFile]),
+        ],
+        Section::ClaudeCode => Vec::new(),
+    }
+}
+
+/// A note shown with settings whose effect arrives in a later milestone.
+fn pending_note(path: &str) -> Option<&'static str> {
+    match path {
+        "tabs.position" => {
+            Some("Horizontal tabs arrive in an upcoming update; your choice is saved until then.")
+        }
+        "tabs.hoverPreview" | "tabs.previewShowsOutput" | "tabs.previewDelay" => {
+            Some("Tab hover previews arrive in the next update.")
+        }
+        "advanced.memoryCapMb" => Some("Enforced once compressed scrollback arrives."),
+        "advanced.scrollback" => Some("Applies to every open tab at once."),
+        "advanced.term" | "advanced.shellIntegration" | "general.shell" | "general.loginShell" => {
+            Some("Applies to new tabs.")
+        }
+        _ => None,
     }
 }
 
 pub fn page(
     section: Section,
     settings: &Settings,
-    state: &PageState,
+    state: &SettingsScreen,
     window: &mut Window,
     cx: &mut Context<SettingsScreen>,
 ) -> Vec<AnyElement> {
@@ -91,6 +165,15 @@ pub fn page(
                     Item::Setting(path) => setting_row(path, settings, state, window, cx),
                     Item::Preview => preview(settings),
                     Item::Themes => theme_cards(settings, state, cx),
+                    Item::Presets => editors::group_presets(settings, state, cx),
+                    Item::Shortcuts => editors::shortcuts(state, cx),
+                    Item::SettingsFile => controls::row(
+                        "advanced.settingsFile",
+                        "Settings file",
+                        "settings.json in the data folder.",
+                        editors::settings_file(cx),
+                    ),
+                    Item::Note(text) => note(text),
                 })
                 .collect();
             card(title, rows)
@@ -102,7 +185,7 @@ pub fn page(
 pub fn search_results(
     query: &str,
     settings: &Settings,
-    state: &PageState,
+    state: &SettingsScreen,
     window: &mut Window,
     cx: &mut Context<SettingsScreen>,
 ) -> Vec<AnyElement> {
@@ -123,7 +206,7 @@ pub fn search_results(
 fn setting_row(
     path: &'static str,
     settings: &Settings,
-    state: &PageState,
+    state: &SettingsScreen,
     window: &mut Window,
     cx: &mut Context<SettingsScreen>,
 ) -> AnyElement {
@@ -132,19 +215,25 @@ fn setting_row(
         "general.shell" => Some(shell_menu(settings, state, cx)),
         "appearance.fontFamily" => Some(font_menu(settings, state, cx)),
         "appearance.theme" => Some(theme_cards(settings, state, cx)),
+        "tabs.position" => Some(editors::tab_position(settings, cx)),
+        "tabs.maxOnScreen" => Some(editors::max_on_screen(settings, cx)),
+        "advanced.term" => Some(editors::term_field(state)),
         _ => generic_control(d, settings, state.open_dropdown, cx),
     }
     .unwrap_or_else(|| div().into_any_element());
     let _ = window;
-    let description = if path == "appearance.cursorBlink" && cx.reduce_motion() {
+    let description: &'static str = if path == "appearance.cursorBlink" && cx.reduce_motion() {
         "Reduce Motion is on in macOS, so the cursor does not blink."
     } else {
-        d.description
+        match pending_note(path) {
+            Some(note) => Box::leak(format!("{} {note}", d.description).into_boxed_str()),
+            None => d.description,
+        }
     };
     row(path, d.label, description, control)
 }
 
-fn shell_menu(settings: &Settings, state: &PageState, cx: &mut Context<SettingsScreen>) -> AnyElement {
+fn shell_menu(settings: &Settings, state: &SettingsScreen, cx: &mut Context<SettingsScreen>) -> AnyElement {
     const PATH: &str = "general.shell";
     let default_label = format!(
         "Default ({})",
@@ -175,7 +264,7 @@ fn shell_menu(settings: &Settings, state: &PageState, cx: &mut Context<SettingsS
     )
 }
 
-fn font_menu(settings: &Settings, state: &PageState, cx: &mut Context<SettingsScreen>) -> AnyElement {
+fn font_menu(settings: &Settings, state: &SettingsScreen, cx: &mut Context<SettingsScreen>) -> AnyElement {
     const PATH: &str = "appearance.fontFamily";
     let current = settings.appearance.font_family.clone();
     let options = match &state.fonts {
@@ -199,7 +288,7 @@ fn font_menu(settings: &Settings, state: &PageState, cx: &mut Context<SettingsSc
     )
 }
 
-fn theme_cards(settings: &Settings, state: &PageState, cx: &mut Context<SettingsScreen>) -> AnyElement {
+fn theme_cards(settings: &Settings, state: &SettingsScreen, cx: &mut Context<SettingsScreen>) -> AnyElement {
     const PATH: &str = "appearance.theme";
     let data_dir = crate::store::data_dir();
     let mut choices: Vec<(String, String, Palette, Option<Palette>)> = vec![
@@ -364,6 +453,15 @@ fn preview(settings: &Settings) -> AnyElement {
             p.term_ansi[1],
         )]))
         .child(line(vec![span("$ ", p.term_ansi[2])]).child(cursor))
+        .into_any_element()
+}
+
+fn note(text: &'static str) -> AnyElement {
+    div()
+        .px(px(16.))
+        .py(px(12.))
+        .text_color(rgb(theme::text::muted()))
+        .child(text)
         .into_any_element()
 }
 

@@ -2,7 +2,7 @@
 //! number of tabs on screen, encoding and grid size.
 
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use model::{GroupColor, MAX_SHOWN};
+use model::GroupColor;
 
 use crate::workspace::{Workspace, display_path, display_title};
 
@@ -112,7 +112,7 @@ pub(crate) fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> impl
                 )
             },
         )
-        .child(faint(format!("{shown} of {MAX_SHOWN} tabs on screen")))
+        .child(faint(format!("{shown} of {} tabs on screen", session.max_shown)))
         .child(faint("UTF-8".to_owned()))
         .when_some(grid, |bar, grid| bar.child(faint(grid)))
 }

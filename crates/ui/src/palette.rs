@@ -25,6 +25,8 @@ pub(crate) enum PaletteMode {
     MoveToGroup,
     ShowBeside,
     RenameTab(TabId),
+    /// "New group" with presets saved: pick a preset or an empty group.
+    NewGroup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,8 @@ pub(crate) enum PaletteItem {
     MoveTo(Option<GroupId>),
     /// In "move to group" mode: a new group holding the focused tab.
     MoveToNewGroup,
+    /// In "new group" mode: preset `Some(index)`, or `None` for an empty group.
+    Preset(Option<usize>),
 }
 
 pub(crate) struct Palette {
@@ -113,7 +117,12 @@ struct Row {
 }
 
 /// Every candidate for the current mode, before filtering by the query.
-fn candidates(ws: &Workspace, mode: PaletteMode, filter: Option<GroupId>) -> Vec<Row> {
+fn candidates(
+    ws: &Workspace,
+    mode: PaletteMode,
+    filter: Option<GroupId>,
+    presets: &[model::settings::GroupPreset],
+) -> Vec<Row> {
     let s = &ws.session;
     let group_info = |g: Option<GroupId>| {
         g.and_then(|g| s.group(g))
@@ -186,11 +195,38 @@ fn candidates(ws: &Workspace, mode: PaletteMode, filter: Option<GroupId>) -> Vec
         }
         PaletteMode::ShowBeside => s.tabs.iter().filter(|t| !s.is_shown(t.id)).map(tab_row).collect(),
         PaletteMode::RenameTab(_) => Vec::new(),
+        PaletteMode::NewGroup => {
+            let mut rows = vec![Row {
+                item: PaletteItem::Preset(None),
+                label: "Empty group".into(),
+                search_extra: String::new(),
+                group: None,
+                hint: None,
+            }];
+            rows.extend(presets.iter().enumerate().map(|(i, p)| {
+                Row {
+                    item: PaletteItem::Preset(Some(i)),
+                    label: p.name.clone(),
+                    search_extra: p
+                        .folder
+                        .as_ref()
+                        .map(|f| f.display().to_string())
+                        .unwrap_or_default(),
+                    group: Some((p.name.clone(), group_hex(p.color))),
+                    hint: None,
+                }
+            }));
+            rows
+        }
     }
 }
 
 fn results(ws: &Workspace, palette: &Palette, cx: &Context<Workspace>) -> Vec<Row> {
-    let mut rows = candidates(ws, palette.mode, palette.group_filter);
+    let presets = cx
+        .try_global::<crate::settings::Settings>()
+        .map(|s| s.tabs.group_presets.clone())
+        .unwrap_or_default();
+    let mut rows = candidates(ws, palette.mode, palette.group_filter, &presets);
     let haystacks: Vec<String> = rows
         .iter()
         .map(|r| format!("{} {}", r.label, r.search_extra))
@@ -221,6 +257,7 @@ impl Workspace {
             PaletteMode::Main => (String::new(), "Search tabs, groups and commands"),
             PaletteMode::MoveToGroup => (String::new(), "Move the current tab to…"),
             PaletteMode::ShowBeside => (String::new(), "Show beside the current tab…"),
+            PaletteMode::NewGroup => (String::new(), "New group from a preset…"),
             PaletteMode::RenameTab(tab) => (
                 self.session
                     .tab(tab)
@@ -357,6 +394,7 @@ impl Workspace {
                 window,
                 cx,
             ),
+            PaletteItem::Preset(index) => self.new_group_from_preset(index, window, cx),
             PaletteItem::MoveToNewGroup => {
                 let cwd = self.focused_cwd(cx).unwrap_or_else(crate::store::home_dir);
                 self.apply(
@@ -397,6 +435,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
         PaletteMode::MoveToGroup => Some("Move tab to group"),
         PaletteMode::ShowBeside => Some("Show beside"),
         PaletteMode::RenameTab(_) => Some("Rename tab"),
+        PaletteMode::NewGroup => Some("New group"),
     };
 
     let list = rows.into_iter().enumerate().map(|(i, row)| {
@@ -407,7 +446,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                 icon_el(icon::FOLDER, theme::text::muted(), 14.).into_any_element()
             }
             PaletteItem::MoveTo(None) => icon_el(icon::PROMPT, theme::text::muted(), 14.).into_any_element(),
-            PaletteItem::MoveToNewGroup => {
+            PaletteItem::MoveToNewGroup | PaletteItem::Preset(_) => {
                 icon_el(icon::FOLDER_PLUS, theme::text::muted(), 14.).into_any_element()
             }
             PaletteItem::Command(_) => icon_el(icon::SEARCH, theme::text::faint(), 14.).into_any_element(),

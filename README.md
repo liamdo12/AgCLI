@@ -128,8 +128,11 @@ Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
   the latest release at most once a day. The request goes to api.github.com through
   macOS's `curl` and sends nothing about you. A newer release shows a link in the status
   bar; nothing is downloaded.
-- `keymap.json` (optional): same format as `assets/keymap.json`; entries replace the
-  default for that keystroke and context, and `null` removes one.
+- `keymap.json` (optional): your shortcut changes, written by Settings › Keyboard (Change
+  records the next key press; Reset undoes it) or by hand. It uses the same format as
+  `assets/keymap.json`: entries replace the default for that keystroke and context, and
+  `null` removes one. Keys that programs need (⌃C, ⌃D, ⌃Z…), ⌘Q, ⌘, and keys without ⌘, ⌃
+  or ⌥ can't be used, and a key already used by another action is refused.
 - `session.json`: windows, groups, tabs, layout. Written atomically; the previous version
   is kept as `session.json.bak`.
 - `shell-integration/`: scripts for zsh, bash and fish that report prompts, exit codes

@@ -78,6 +78,25 @@ pub struct SettingsFile {
 
 impl Global for SettingsFile {}
 
+/// A group's roll-up marks, with bell and error hidden when "Attention icons on
+/// collapsed groups" is off.
+pub fn group_signals(session: &model::Session, group: model::GroupId, cx: &App) -> model::GroupSignals {
+    let mut signals = session.group_signals(group);
+    if !cx
+        .try_global::<Settings>()
+        .is_none_or(|s| s.notifications.collapsed_group_attention)
+    {
+        signals.bell = false;
+        signals.error = false;
+    }
+    signals
+}
+
+/// Whether tab rows show status icons (Settings › Tabs & groups).
+pub fn status_icons(cx: &App) -> bool {
+    cx.try_global::<Settings>().is_none_or(|s| s.tabs.status_icons)
+}
+
 /// Where `settings.json` lives.
 pub fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE_NAME)

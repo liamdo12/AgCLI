@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 in progress.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 done, waiting for your OK to push.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -760,13 +760,46 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - Checked by hand in the real app with computer use: General page, Appearance page with preview, switching to Light (whole window plus terminal ANSI colours), save toast, blinking cursor. Fixed from that check: the preview showed ligatures while they were off, and the Match macOS card showed only a sliver of its dark half.
 - **Done when (hand check):** changing font size or theme in Settings changes every open tab at once and survives a restart.
 
-#### P3: Remaining sections
-- [ ] Tabs & groups: Tab bar card (position pictures, preview on/off, show output, delay), most-on-screen thumbnails, ⌘T placement, status icons, sidebar width 220–400, start collapsed, group presets editor
-- [ ] Keyboard: Option as Meta, Secure Keyboard Entry, shortcut list + `KeyRecorder` + conflicts + reserved keys (writes the user `keymap.json`)
-- [ ] Notifications: bell, Dock bounce, long command (5–300 s), attention icons on collapsed groups
-- [ ] Advanced: scrollback presets + memory cap (cap enforced in P8; until then the value is saved and shown as "applies after the scrollback update"), TERM, shell integration, diagnostics toggle, file Open/Reveal, Reset all (keeps tabs)
-- Tests: key recorder conflicts and reserved keys; long-command notification timing (model test); Reset keeps the session
-- **Done when:** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
+#### P3: Remaining sections (done 2026-12-14)
+- [x] **Tabs & groups**
+  - "Tab bar" card: position pictures (Vertical / Horizontal), preview on/off, show output, delay. The rows say their effect arrives with P4/P5, and the choices are saved until then.
+  - "Layout" card:
+    - most tabs on screen from four thumbnails (applies at once: extra panels go off screen, keeping the focused one; the title bar and status bar show N/max);
+    - where ⌘T puts new tabs (end of group / after the focused tab);
+    - status icons on tabs;
+    - sidebar width 220–400;
+    - start collapsed (new windows open with the rail).
+  - Group presets editor: colour swatch (click to cycle), name field, folder picker, remove, "+ Add preset". With presets saved, "New group" opens the palette with "Empty group" and the presets; a preset sets the group's name, colour and folder.
+- [x] **Keyboard**
+  - Option as Meta.
+  - Secure Keyboard Entry, now a saved setting kept in step with the app menu item.
+  - Shortcut list with every AgCLI shortcut, its keys (⌘⇧ symbols), Change and Reset:
+    - Change records the next key press through a keystroke interceptor, so the key never runs its old action.
+    - Reserved keys are refused with the reason: ⌘Q, ⌘, , ⌃C/⌃D/⌃Z/⌃\\/⌃[/⌃M/⌃I/⌃H, and keys without ⌘/⌃/⌥.
+    - Conflicts are refused with the other action's name: same context, or global vs. context.
+    - Changes are written atomically to the user `keymap.json` and rebound at once.
+- [x] **Notifications**: bell in a hidden tab, Dock bounce (now a switch), "long command finished" for hidden tabs (5–300 s, with exit code and duration in the title), attention icons on collapsed groups (sidebar and rail).
+- [x] **Advanced**
+  - Scrollback presets (apply to all open tabs). Memory cap: saved, enforced in P8, as the row says.
+  - `TERM` (text field, Enter saves, new tabs).
+  - Shell integration.
+  - Performance diagnostics, one saved setting shared with ⌥⌘D.
+  - Settings file: Open / Reveal in Finder / Reset all settings (asks first; tabs, groups and shortcuts are kept).
+  - The "Back up and move settings" card says Export/Import arrive with P6.
+- [x] Claude Code page: still "arrives later" (P9–P11).
+- [x] Model:
+  - `Command::NewTab { after }` places a tab right after another (same group only).
+  - `Command::SetMaxShown` changes the limit and trims panels.
+  - `Session::max_shown` is a setting, not saved with the session.
+- [x] Launch-time stall, measured with a new `VTT_DIAGNOSTICS_AT_LAUNCH=1` switch:
+  - Our start-up code takes 13–20 ms, about 11 ms of it macOS building the menu bar.
+  - The rest of the 45–104 ms stall is GPUI/AppKit creating the window and drawing its first frame. Our first frames cost under 0.3 ms.
+  - It happens once while the window appears and is outside every interactive budget. Not fixable on our side; closed.
+- Fixed on the way:
+  - UI tests saved `keymap.json` into the real data folder, because `data_dir()` ignored the test temp folder. In tests it now always returns a per-process temp folder. The one stray file (`[]`) was removed from your data folder; nothing else there was touched.
+  - The nested scroll area around the shortcut list was removed.
+- Tests: 12 new (model: placement after a tab, max-shown trimming and clamping; keymap: labels/display, reserved keys, rebind/conflict/reset, user file round trip; notify: headlines; UI: thumbnails trim the layout, presets offered for new groups, recording refuses plain and taken keys, doesn't run the shortcut, saves and works at once, Reset; diagnostics switch). Totals: 206 passing (3 full runs clean).
+- **Done when (hand check):** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
 
 #### P4: D1 + D2, count badges and hover previews (sidebar + rail)
 - [ ] Red pill (#CF2F37, white bold; contrast checked ≥ 4.5:1) on collapsed group headers and rail tiles, with the accessible label "4 tabs"

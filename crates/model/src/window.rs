@@ -74,6 +74,7 @@ impl Session {
                 focused,
                 ratios: SplitRatios::default(),
             },
+            max_shown: self.max_shown,
         };
         Ok(vec![Effect::OpenWindow(Box::new(new)), Effect::Persist])
     }
@@ -93,6 +94,7 @@ mod tests {
                 Command::NewTab {
                     group: None,
                     cwd: "/".into(),
+                    after: None,
                 },
                 &mut ids,
             )

@@ -140,6 +140,14 @@ pub struct Session {
     /// Sidebar order.
     pub tabs: Vec<Tab>,
     pub layout: Layout,
+    /// Most tabs on screen (Settings › Tabs & groups, 1..=MAX_SHOWN). A setting, so it is
+    /// not saved with the session.
+    #[serde(skip, default = "default_max_shown")]
+    pub max_shown: usize,
+}
+
+fn default_max_shown() -> usize {
+    MAX_SHOWN
 }
 
 impl Session {
@@ -162,6 +170,7 @@ impl Session {
                 focused: id,
                 ratios: SplitRatios::default(),
             },
+            max_shown: MAX_SHOWN,
         }
     }
 

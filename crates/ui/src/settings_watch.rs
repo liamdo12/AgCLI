@@ -161,6 +161,7 @@ pub fn apply_loaded(loaded: LoadedSettings, cx: &mut App) {
 fn set_in_effect(settings: m::Settings, cx: &mut App) {
     let scrollback = settings.advanced.scrollback.lines();
     let cursor = crate::terminal_session::cursor_kind(settings.appearance.cursor_shape);
+    let diagnostics = settings.advanced.diagnostics;
     cx.set_global(Settings(settings));
     for ws in workspaces(cx) {
         for terminal in ws.read(cx).all_terminals() {
@@ -168,6 +169,15 @@ fn set_in_effect(settings: m::Settings, cx: &mut App) {
         }
     }
     crate::appearance::apply(cx);
+    crate::windows::apply_secure_keyboard_entry(cx);
+    // The bench mode drives the probes itself.
+    if !crate::diagnostics::enabled()
+        || cx
+            .try_global::<crate::diagnostics::DiagnosticsOverlay>()
+            .is_some()
+    {
+        crate::diagnostics::set_overlay(diagnostics, cx);
+    }
     cx.refresh_windows();
 }
 

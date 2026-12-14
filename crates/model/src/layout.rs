@@ -3,7 +3,7 @@
 
 use crate::command::{Effect, ModelError};
 use crate::ids::TabId;
-use crate::session::{MAX_SHOWN, Session, SplitRatios};
+use crate::session::{Session, SplitRatios};
 
 /// A rectangle in the unit square (the tab area is 1 × 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +77,7 @@ impl Session {
                 None => return Ok(Vec::new()),
             },
         };
-        if self.layout.shown.len() >= MAX_SHOWN {
+        if self.layout.shown.len() >= self.max_shown {
             return Ok(Vec::new());
         }
         let slot = self
@@ -103,7 +103,7 @@ impl Session {
 
     /// True if "show beside" would add a panel.
     pub fn can_show_beside(&self) -> bool {
-        self.layout.shown.len() < MAX_SHOWN && self.next_hidden_tab().is_some()
+        self.layout.shown.len() < self.max_shown && self.next_hidden_tab().is_some()
     }
 
     /// Takes a tab off the screen (its process keeps running). The last panel
@@ -182,6 +182,7 @@ mod tests {
                 Command::NewTab {
                     group: None,
                     cwd: "/".into(),
+                    after: None,
                 },
                 &mut ids,
             )
@@ -386,6 +387,7 @@ mod tests {
                 0 => Command::NewTab {
                     group: None,
                     cwd: "/".into(),
+                    after: None,
                 },
                 1 => Command::CloseTab(tab(&s, next(64))),
                 2 => Command::Activate(tab(&s, next(64))),
@@ -405,7 +407,7 @@ mod tests {
                 continue;
             }
             assert_eq!(s.check(), Ok(()), "after {command:?}");
-            assert!(s.layout.shown.len() <= MAX_SHOWN);
+            assert!(s.layout.shown.len() <= crate::MAX_SHOWN);
         }
     }
 }

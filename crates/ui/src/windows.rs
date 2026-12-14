@@ -121,8 +121,26 @@ pub struct SecureInput(pub bool);
 
 impl Global for SecureInput {}
 
+/// The menu item: flips the saved setting (Settings › Keyboard), which then applies it.
+/// If settings.json can't be written right now, it still turns on or off for this run.
 pub fn toggle_secure_keyboard_entry(cx: &mut App) {
     let on = !cx.try_global::<SecureInput>().is_some_and(|s| s.0);
+    if crate::settings_watch::update(cx, |s| s.keyboard.secure_keyboard_entry = on).is_err() {
+        set_secure_input(on, cx);
+    }
+}
+
+/// Makes Secure Keyboard Entry match the settings (called whenever settings change).
+pub fn apply_secure_keyboard_entry(cx: &mut App) {
+    let wanted = cx
+        .try_global::<crate::settings::Settings>()
+        .is_some_and(|s| s.keyboard.secure_keyboard_entry);
+    if wanted != cx.try_global::<SecureInput>().is_some_and(|s| s.0) {
+        set_secure_input(wanted, cx);
+    }
+}
+
+fn set_secure_input(on: bool, cx: &mut App) {
     crate::macos::set_secure_keyboard_entry(on);
     cx.set_global(SecureInput(on));
     cx.set_menus(menus::app_menus(cx));

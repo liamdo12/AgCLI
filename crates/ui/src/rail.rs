@@ -56,7 +56,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
     for g in &s.groups {
         let id = g.id;
         let colour = group_hex(g.color);
-        let signals = s.group_signals(id);
+        let signals = crate::settings::group_signals(s, id, cx);
         let errors = s
             .group_tabs(id)
             .filter(|t| matches!(t.status, TabStatus::Error { .. }))

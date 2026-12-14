@@ -102,6 +102,19 @@ impl SessionStore {
 /// `~/Library/Application Support/VerticalTabTerminal`, or `$VTT_DATA_DIR` if set
 /// (useful for testing without touching the real session).
 pub fn data_dir() -> PathBuf {
+    // Unit tests never read or write the real data folder.
+    #[cfg(test)]
+    {
+        static TEST_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        return TEST_DIR
+            .get_or_init(|| {
+                let dir = std::env::temp_dir().join(format!("agcli-ui-tests-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(&dir);
+                dir
+            })
+            .clone();
+    }
+    #[allow(unreachable_code)]
     if let Some(dir) = std::env::var_os("VTT_DATA_DIR") {
         return PathBuf::from(dir);
     }

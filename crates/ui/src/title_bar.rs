@@ -2,7 +2,6 @@
 //! name, the "show beside" button with the n/4 count, and settings.
 
 use gpui::{App, IntoElement, ParentElement, Styled, Window, WindowControlArea, div, prelude::*, px, rgb};
-use model::MAX_SHOWN;
 
 use crate::assets::icon;
 use crate::sidebar::icon_el;
@@ -11,6 +10,8 @@ use crate::{OpenSettings, ShowBeside, ToggleSidebar};
 
 pub struct TitleBarState {
     pub shown: usize,
+    /// Most tabs on screen (Settings).
+    pub max: usize,
     pub can_show_beside: bool,
 }
 
@@ -94,7 +95,7 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                     },
                     15.,
                 ))
-                .child(format!("{}/{MAX_SHOWN}", state.shown)),
+                .child(format!("{}/{}", state.shown, state.max)),
         )
         .child(
             button("settings", true)
