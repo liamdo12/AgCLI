@@ -21,6 +21,8 @@ const FRAME_GAP: Duration = Duration::from_micros(1500);
 pub const STALL_TICK: Duration = Duration::from_millis(2);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Frames started since launch (counted while probes are on).
+static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PROBE: Mutex<Probe> = Mutex::new(Probe::new());
 
 /// Whether probes record. Cheap: one relaxed atomic load.
@@ -95,6 +97,7 @@ impl Probe {
             .last_end
             .is_none_or(|end| now.duration_since(end) > FRAME_GAP);
         if new_frame {
+            FRAMES.fetch_add(1, Ordering::Relaxed);
             self.close_frame(now);
             self.frame_start = Some(now);
             self.frame_work = Duration::ZERO;
@@ -190,28 +193,33 @@ pub fn check_paint(count: impl FnOnce(char) -> usize) {
     }
 }
 
-static HOVER_REQUESTED: Mutex<Option<Instant>> = Mutex::new(None);
-static HOVER_LATENCIES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+static HOVER_REQUESTED: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+/// (milliseconds, frames late) per card.
+static HOVER_LATENCIES: Mutex<Vec<(f64, u64)>> = Mutex::new(Vec::new());
 
 /// The bench asked for a hover card at `at`.
 pub fn hover_requested(at: Instant) {
-    *HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+    *HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, FRAMES.load(Ordering::Relaxed)));
 }
 
-/// A hover card was built for this frame: records the time since it was requested.
+/// A hover card was built for this frame: records the time since it was requested and
+/// how many frames started in between. The card is built before the frame's terminal
+/// panels, so a card in the first frame after the request is 0 frames late.
 pub fn hover_drawn() {
     if !enabled() {
         return;
     }
-    if let Some(at) = HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some((at, frames)) = HOVER_REQUESTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let late = FRAMES.load(Ordering::Relaxed).saturating_sub(frames);
         HOVER_LATENCIES
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(at.elapsed().as_secs_f64() * 1e3);
+            .push((at.elapsed().as_secs_f64() * 1e3, late));
     }
 }
 
-pub fn take_hover_latencies() -> Vec<f64> {
+/// Card latencies: (milliseconds, frames late) per card.
+pub fn take_hover_latencies() -> Vec<(f64, u64)> {
     std::mem::take(&mut *HOVER_LATENCIES.lock().unwrap_or_else(|e| e.into_inner()))
 }
 

@@ -240,7 +240,10 @@ pub fn run(options: BenchOptions, cx: &mut App) {
             .update(cx, |_, window, _| window.is_window_active())
             .unwrap_or(false);
         let mut report = report(&options, &samples, &key_to_pty, &paint, parsed, elapsed, size);
-        report["hover_card_ms"] = stats(&hover);
+        let hover_ms: Vec<f64> = hover.iter().map(|h| h.0).collect();
+        let hover_late: Vec<f64> = hover.iter().map(|h| h.1 as f64).collect();
+        report["hover_card_ms"] = stats(&hover_ms);
+        report["hover_card_frames_late"] = stats(&hover_late);
         report["window_active"] = serde_json::Value::Bool(active && still_active);
         if let Err(error) = write_report(&options.out, &report) {
             tracing::error!(%error, "bench: cannot write the report");

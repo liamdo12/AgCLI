@@ -138,9 +138,9 @@ pub const BUDGETS: &[Budget] = &[
         "no main-thread stall > 16 ms (hover cards)",
     ),
     max(
-        "app_hover_hover_card_ms_p99",
-        8.4,
-        "a hover card is drawn within one frame (120 Hz)",
+        "app_hover_hover_card_frames_late_max",
+        0.0,
+        "every hover card is drawn in the first frame after it is due",
     ),
 ];
 

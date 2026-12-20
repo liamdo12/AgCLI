@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 next.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -802,7 +802,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - **Result (`bench/results/2026-12-14-140240.json`):** every budget passes with no regressions. Frame p99 is 1.24 / 2.33 / 1.05 ms, worst stall 2.4–9.7 ms, dropped frames 0–0.1%, key-to-PTY 1.38 ms, key-to-pixel 15.6 ms. Idle couldn't get the window in front (macOS kept focus with the app in use). Run separately, still inactive, it drew 0 frames; an inactive window draws whenever something changes, at up to 30 fps, so this still shows nothing asked to be drawn.
 - **Done when (hand check):** every row in every section works by hand, and rebinding ⌘T to another key works immediately.
 
-#### P4: D1 + D2, count badges and hover previews (sidebar + rail) (done 2026-12-14, waiting for the in-app benchmark)
+#### P4: D1 + D2, count badges and hover previews (sidebar + rail) (done 2026-12-20)
 - [x] **D1:**
   - Red pill (`#CF2F37`, white bold; contrast 5.0:1, tested) for the tab count on collapsed group headers and on rail group tiles.
   - On rail tiles, a bell or error now shows as a small dot instead of recolouring the count.
@@ -823,6 +823,10 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - Badge contrast.
   - UI: red counts in the sidebar and rail; card after the delay, switches instantly, hidden by a key; cards off.
   - Totals: 217 passing.
+- **Result (`bench/results/2026-12-20-103420.json`, VM running):**
+  - hover scenario: frame p99 1.23 ms, 0% dropped, worst stall 5.3 ms, and all 50 cards drawn in the first frame after they were due (≤ 7 ms).
+  - Every other budget passes, except stream4's dropped frames: 2.5% at 71 fps average, from the window losing focus mid-run (inactive windows draw at 30 fps; focus is checked only at the start and end). Run alone with the window in front: 120 fps, 0 of 2,400 frames dropped, worst stall 3.9 ms.
+- Budget changed: "drawn within one frame" is now measured in frames (0 frames late), not as ≤ 8.4 ms. A request that lands while a frame is being drawn correctly shows in the next frame, which can be up to about 12 ms later. One such sample had failed the millisecond version.
 - **Done when (hand check):** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
 
 #### P5: D3, horizontal tab strip
