@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 done and committed locally, waiting for the in-app benchmark and your OK to push. Start with §12 (handoff).** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -954,3 +954,87 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 5. **Machine label:** empty by default.
 6. **Memory cap:** 256 MB per tab.
 7. **Vendoring `alacritty_terminal`:** allowed if P8's spike needs it.
+
+---
+
+## 12. Handoff: where the work stands (updated 2026-12-20)
+
+Read this first if you are picking the project up. Details for each milestone are in §11.9.
+
+### Status
+
+| Milestone | State | Commit |
+|---|---|---|
+| M0–M7 (first build) | Done, pushed | `94cfe63` and earlier |
+| P0 benchmark harness, diagnostics, non-blocking render path | Done, pushed | `4685351` |
+| P1 settings model (versioned, migration, safe file handling) | Done, pushed | `6ef38ef`, `e4652d2` |
+| P2 Settings screen, General + Appearance, light theme | Done, pushed | `421dede`, `e0ad9c8` |
+| P3 Tabs & groups, Keyboard, Notifications, Advanced pages | Done, pushed | `88fec1f`, `e99fb76` |
+| P4 red count badges and tab hover cards | Done, pushed | `da469dd`, `3026dcc` |
+| P5 horizontal tab strip | Done, pushed | `d11311d`, `8ba206f` |
+| P6 `.vttconfig` export/import | Done and committed locally, **not pushed** | `b21cabd` |
+| P7–P11 (Claude Code: detection and OSC 7501, scrollback at scale, integration, panel, appearance and keys) | Not started | — |
+| P12 (Claude Code mod) | Brainstorm only; needs the user's go-ahead before any code | — |
+
+- Build, clippy (`-D warnings`) and all 233 tests pass at `b21cabd`.
+- The headless benchmarks pass every enforced budget.
+- The two scrollback budgets are "pending P8" by design: 1M lines use about 4.8 GB, and the reflow takes 0.26–0.46 s.
+
+### Next steps, in order
+
+1. **Finish P6.** Run `cargo xbench app`, which takes over the front window for about 3.5 minutes. Before running it:
+   - tell the user and get their OK;
+   - ask them to close their VM and Rider and not touch the keyboard or mouse.
+
+   If every budget passes, record the result in P6, commit, and `git push origin main`. The user approves pushing each milestone after it passes; don't push without that.
+2. **P7 (B1).** Start with the planned PTY capture of a real `claude` under a temporary `CLAUDE_CONFIG_DIR`, to learn which OSC 7501 states, DECRQM and kitty queries Claude Code 2.1.345 actually sends. Write the findings into P7 before building on them.
+3. **P8–P11**, as listed in §11.9. Before any milestone that writes to `~/.claude` (P9, P11):
+   - test against a temporary `CLAUDE_CONFIG_DIR` first;
+   - show the user the diff for their real file;
+   - get their approval before writing it.
+4. **P12:** a brainstorm note only.
+
+### How to work in this repo (the user's rules)
+
+- **One milestone at a time.** At the end of each:
+  - build, clippy `-D warnings`, and `cargo test --workspace`;
+  - `cargo xbench headless`, then `cargo xbench app` with the user's OK (see above);
+  - a launch or visual check;
+  - tick PLAN.md and commit locally with a conventional message ending in the attribution line;
+  - give the user a short summary and wait for their OK to push.
+
+  After pushing, continue straight to the next milestone.
+- **A milestone isn't done if a benchmark misses its budget.** Stall budgets are judged on a quiet machine. With the VM or Rider running, rare 14–32 ms stalls come from macOS and GPUI (`CAMetalLayer nextDrawable`), not our code.
+  - If one appears, check the `spans` in `~/Library/Caches/AgCLI/bench-fixtures/report-<scenario>.json`. Our work stays under about 1 ms.
+  - Re-run that scenario alone: `vertical-tab-terminal --bench <name> --fixtures <dir> --out <file> --seconds 20`.
+- **Window focus.** macOS 14+ won't give a launched app focus while the user is active elsewhere. The bench waits for focus, retries once, and counts a scenario that never got focus as failed. A window that loses focus mid-run shows about 70 fps and dropped frames; re-run that scenario alone.
+- **Plan changes.** If an API or doc doesn't match the plan, stop, update PLAN.md with the reason, and tell the user before continuing.
+
+### Pitfalls found the hard way
+
+- **Blocked shell words.** Hooks block shell commands that mention `target` or `dist`. Use `cargo run` or `cargo xbench`, `cargo metadata` to find the target folder, and `scripts/dev-bundle.sh --open` for a signed dev app on a throwaway data folder.
+- **Stopping a test app.** Never `pkill` by the app's binary name: it could kill the user's own AgCLI, and auto mode refuses it. Quit through the app menu with computer use, or kill the exact PID found by its throwaway `VTT_DATA_DIR`.
+- **Computer use.**
+  - The dev bundle (`dev.verticaltabterminal.app`) gets the full tier.
+  - ⌘D sent by the tool makes the app lose focus; click the title-bar button instead.
+  - A crash dialog from another app (for example Warp's zsh) can steal focus; leave it alone.
+- **Tests and the real data folder.** Unit tests must never touch it. `store::data_dir()` returns a per-process temporary folder under `#[cfg(test)]`; keep it that way. One test once wrote `keymap.json` into the user's folder, and it was removed.
+- **The process-wide palette.** `theme::palette()` is shared by the whole process, so tests must not assert on it: parallel tests change it. Assert on the palette a setting selects instead.
+- **Process spawns.** PTY spawns are serialised (`term::spawn_lock()`). Any other `Command::spawn` should hold the lock too, or a concurrent fork can inherit std's exec pipe on macOS and hang.
+- **Scripted edits.** `cargo fmt` rewraps long lines, so later exact-match edits fail silently unless the script asserts that the old text is present.
+- **The user's settings file** is `~/Library/Application Support/VerticalTabTerminal/settings.json`. It stays at version 1 until they launch a P1+ build, which migrates it and keeps a `.v1.bak` copy.
+
+### Where things live
+
+| Area | Files |
+|---|---|
+| Settings model, migration, descriptors, schema | `crates/model/src/settings/`, `assets/settings.schema.json` |
+| Export/import format | `crates/model/src/vttconfig.rs`; UI in `crates/ui/src/import_export.rs` and `crates/ui/src/settings_ui/transfer.rs` |
+| Settings screen | `crates/ui/src/settings_ui/` (`mod.rs`, `controls.rs`, `pages.rs`, `editors.rs`, `transfer.rs`) |
+| Settings file watching and saving | `crates/ui/src/settings_watch.rs`, `crates/ui/src/settings.rs` |
+| Themes | `crates/theme/src/lib.rs` (palettes), `crates/ui/src/appearance.rs` |
+| Tab bar | `crates/ui/src/sidebar.rs`, `rail.rs`, `tab_strip.rs`, `hover_card.rs`, `count_badge.rs` |
+| Shortcuts | `crates/ui/src/keymap.rs`, `assets/keymap.json` |
+| Terminal core (PTY, threads, preview, recording) | `crates/term/src/core.rs`, `preview.rs`, `record.rs`, `snapshot.rs` |
+| Benchmarks and budgets | `crates/bench/` (`cargo xbench`), `crates/ui/src/bench.rs` (`--bench`), `crates/ui/src/diagnostics.rs`; results in `bench/results/` |
+| Research | `plans/reports/researcher-261214-0920-claude-code-docs.md`, `plans/reports/researcher-261214-0920-terminal-render-survey.md` |
