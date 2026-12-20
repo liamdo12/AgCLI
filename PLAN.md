@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 done and committed locally, waiting for the in-app benchmark and your OK to push. Start with §12 (handoff).** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 pushed; P7 pushed. Start with §12 (handoff).** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -867,7 +867,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   ⌘D sent by the computer-use tool took focus away from the app. Clicking the title-bar Show beside button works, and ⌘D is covered by the UI tests.
 - **Done when (hand check):** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
 
-#### P6: D4, export/import (done 2026-12-20, waiting for the in-app benchmark)
+#### P6: D4, export/import (done 2026-12-20)
 - [x] `model::vttconfig` (pure, the format of §11.5):
   - `export` covers the chosen sections, writes home paths as `~/…`, and scrubs secrets by key name (token/secret/password/apiKey/auth/credential/bearer/cookie…) and by value (`sk-`, `ghp_`, `xox`, `AKIA`, `AIza`, JWTs, PEM blocks, long high-entropy strings).
   - `parse` validates everything before the preview:
@@ -900,8 +900,9 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - Fixed on the way: backup and restore use the settings file's real path, not `<data>/settings.json`. They differed in tests and would differ with a custom settings path.
 - Headless benchmarks: every enforced budget passes. The pending 1M-line reflow (alacritty's code, replaced in P8) ranged 0.26–0.46 s across runs with the VM busy.
 - **Done when (hand check):** exporting, resetting all settings and importing gives back the same settings, shortcuts, themes and presets, and undo restores the state from before the import.
+- **In-app benchmark:** run together with P7; every budget passes (numbers there).
 
-#### P7: B1, Claude detection and terminal-level support (built 2026-12-20; in-app benchmark pending)
+#### P7: B1, Claude detection and terminal-level support (done 2026-12-20; hand checks open)
 - [x] First: a PTY capture of real `claude` to record which 7501 states, DECRQM and kitty queries it sends; written into this plan (2026-12-20). The startup probes ran under a temporary `CLAUDE_CONFIG_DIR`; the session states ran under your real `~/.claude`, at your choice, because a fresh folder can't sign in.
 - Capture results (Claude Code 2.1.345, a PTY harness with `TERM_PROGRAM=VerticalTabTerminal` that answers queries the way a terminal would, throwaway `CLAUDE_CONFIG_DIR`):
   - **Startup, in this order, all within 4 ms:**
@@ -953,7 +954,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - `reflow_1m_s` (not enforced until P8) varied from 0.31 to 0.65 s on a busy machine. A side-by-side run of the code before P7 varied the same way.
   - Checked in the dev app with a real `claude` (2.1.353): working, needs you and done in the sidebar; arrows, letters, Backspace and Shift+Enter; macOS accepted the notification when the hidden tab needed permission.
   - Opening the tab from a notification is covered by a headless test only. Clicking a real banner, ⌘ keys inside Claude, held letters, IME and ⌘-click on links still need a hand check.
-  - Pending: `cargo xbench app`, with your OK.
+  - All 19 in-app budgets pass (2026-12-20, VM running): no stall over 10.2 ms, key-to-PTY p99 1.4 ms, key-to-pixel p99 15.6 ms, under 1% dropped frames.
 
 #### P8: Scrollback at scale (C3)
 - [ ] Spike: capturing rows that leave history (no fork vs vendoring), with numbers
@@ -1017,8 +1018,8 @@ Read this first if you are picking the project up. Details for each milestone ar
 | P3 Tabs & groups, Keyboard, Notifications, Advanced pages | Done, pushed | `88fec1f`, `e99fb76` |
 | P4 red count badges and tab hover cards | Done, pushed | `da469dd`, `3026dcc` |
 | P5 horizontal tab strip | Done, pushed | `d11311d`, `8ba206f` |
-| P6 `.vttconfig` export/import | Done and committed locally, **not pushed** | `b21cabd` |
-| P7 Claude detection, OSC 7501, kitty keys, links | Built and committed locally, **not pushed**; in-app benchmark pending | see `git log` |
+| P6 `.vttconfig` export/import | Done, pushed | `b21cabd` |
+| P7 Claude detection, OSC 7501, kitty keys, links | Done, pushed; a few hand checks open | `bad9477` |
 | P8–P11 (Claude Code: scrollback at scale, integration, panel, appearance and keys) | Not started | — |
 | P12 (Claude Code mod) | Brainstorm only; needs the user's go-ahead before any code | — |
 
@@ -1028,23 +1029,18 @@ Read this first if you are picking the project up. Details for each milestone ar
 
 ### Next steps, in order
 
-1. **Finish P6 and P7.** Run `cargo xbench app`, which takes over the front window for about 3.5 minutes. Before running it:
-   - tell the user and get their OK;
-   - ask them to close their VM and Rider and not touch the keyboard or mouse.
-
-   If every budget passes, record the result in P6 and P7, commit, and `git push origin main`. The user approves pushing each milestone after it passes; don't push without that.
-2. **P7 hand checks** listed in its result (§11.9).
-3. **P8–P11**, as listed in §11.9. Before any milestone that writes to `~/.claude` (P9, P11):
+1. **P7 hand checks** listed in its result (§11.9).
+2. **P8–P11**, as listed in §11.9. Before any milestone that writes to `~/.claude` (P9, P11):
    - test against a temporary `CLAUDE_CONFIG_DIR` first;
    - show the user the diff for their real file;
    - get their approval before writing it.
-4. **P12:** a brainstorm note only.
+3. **P12:** a brainstorm note only.
 
 ### How to work in this repo (the user's rules)
 
 - **One milestone at a time.** At the end of each:
   - build, clippy `-D warnings`, and `cargo test --workspace`;
-  - `cargo xbench headless`, then `cargo xbench app` with the user's OK (see above);
+  - `cargo xbench headless`, then `cargo xbench app` with the user's OK (it takes over the front window for about 3.5 minutes; ask them to close their VM and Rider and not touch the keyboard or mouse);
   - a launch or visual check;
   - tick PLAN.md and commit locally with a conventional message ending in the attribution line;
   - give the user a short summary and wait for their OK to push.
