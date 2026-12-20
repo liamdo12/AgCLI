@@ -901,14 +901,59 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - Headless benchmarks: every enforced budget passes. The pending 1M-line reflow (alacritty's code, replaced in P8) ranged 0.26–0.46 s across runs with the VM busy.
 - **Done when (hand check):** exporting, resetting all settings and importing gives back the same settings, shortcuts, themes and presets, and undo restores the state from before the import.
 
-#### P7: B1, Claude detection and terminal-level support
-- [ ] First: a PTY capture of real `claude` (temp `CLAUDE_CONFIG_DIR`) to record which 7501 states, DECRQM and kitty queries it sends; written into this plan
-- [ ] Foreground process + argv detection → Claude badge
-- [ ] OSC 7501 parser + records + query reply + status priority; OSC 9 / 777 / BEL → notifications when the tab is off screen; clicking a notification shows that tab
-- [ ] Kitty keyboard protocol (flags push/pop/query, Shift+Enter, Super), tmux `allow-passthrough` unwrapping
-- [ ] OSC 8 hyperlinks and Cmd-click on file paths (open in the default app, `file:line` → `$EDITOR` if set)
+#### P7: B1, Claude detection and terminal-level support (built 2026-12-20; in-app benchmark pending)
+- [x] First: a PTY capture of real `claude` to record which 7501 states, DECRQM and kitty queries it sends; written into this plan (2026-12-20). The startup probes ran under a temporary `CLAUDE_CONFIG_DIR`; the session states ran under your real `~/.claude`, at your choice, because a fresh folder can't sign in.
+- Capture results (Claude Code 2.1.345, a PTY harness with `TERM_PROGRAM=VerticalTabTerminal` that answers queries the way a terminal would, throwaway `CLAUDE_CONFIG_DIR`):
+  - **Startup, in this order, all within 4 ms:**
+    - `CSI ?2004h` (bracketed paste), `CSI ?2031h` (colour-scheme change reports) and `CSI ?1004h` (focus events);
+    - `OSC 11;?` (background colour);
+    - `CSI c` (DA1), `CSI >0q` (XTVERSION), `CSI ?u` (kitty flags query) and `OSC 7501;?`, then a second DA1 as the sentinel;
+    - `CSI <u` (pop kitty flags), `CSI >5u` (push kitty flags 1+4: disambiguate + report alternate keys) and `CSI >4;2m` (xterm modifyOtherKeys 2);
+    - `CSI ?2026$p` (DECRQM synchronized output), `CSI 16t` (cell size in pixels), `CSI ?1016$p` (SGR pixel mouse) and a final DA1.
+  - The pop/push/modifyOtherKeys group is sent again whenever the prompt takes input (seen after the first Enter in onboarding).
+  - OSC 8 hyperlinks are used for links (the sign-in URL).
+  - The binary also contains the strings `7501;state=clear`, "probe: no reply to OSC 7501 ; ?", "CSI ? u flags=", "DECRPM 2026 status=", "DECRPM 1016 status=", a tmux passthrough probe and a graphics probe. So it decides on 7501, kitty keys, sync output and pixel mouse from the replies it gets.
+  - **What `alacritty_terminal` 0.26 answers in AgCLI today** (from its source and our `term::core` config):
+    - DA1 (`CSI ?6c`): yes.
+    - DECRQM 2026: yes.
+    - OSC 11: yes, through our `ColorRequest` handler.
+    - `CSI 14t`/`18t`: yes. **`CSI 16t`: no** (unhandled).
+    - **XTVERSION: no.**
+    - **`CSI ?u`: no**, because we build `Term` with `kitty_keyboard: false`. Push and pop are ignored too, so Claude Code sees no kitty support and Shift+Enter arrives as a plain CR.
+    - **`OSC 7501;?`: no**, so Claude Code currently concludes we don't support 7501. This makes the query reply a must-have, not a nice-to-have.
+    - **DECRQM 1016: reported as "not recognised".**
+    - modifyOtherKeys: ignored.
+  - Consequences for this milestone:
+    - Answer `OSC 7501;?` from the OSC scanner before the sentinel DA1 is processed. The scanner runs before the parser on the same bytes, so ordering holds.
+    - Turn on `kitty_keyboard` and encode keys under flags 1 and 4 (with Super), so Shift+Enter and ⌘ bindings reach Claude Code.
+    - Answer XTVERSION with `AgCLI <version>` and `CSI 16t` with the real cell size (both cheap).
+    - Leave DECRQM 1016 and modifyOtherKeys out: kitty flags cover keys, and Claude Code falls back to cell-based SGR mouse.
+  - **Reports during a session** (your real `~/.claude`, `--model haiku`, a scratch folder; captured 2026-12-20). Claude Code only reports once the query reply has the spec's shape `OSC 7501;?:states=…:kinds=…`. A reply without the leading `?:` was treated as no support, and it showed its ✳ glyph in the title instead.
+    - Start: `state=idle:app=claude-code`.
+    - Prompt sent: `state=working:app=claude-code`, then `state=working:…:msg=<base64>` with a short summary ("Writing hello.txt").
+    - Permission prompt: `state=blocked:app=claude-code:kind=permission:msg=<base64 "approve Bash: touch world.txt && ls -l world.txt">`.
+    - Denied with Esc: `state=idle`. Turn finished: `state=done` (it stays until the next prompt sends `working`).
+    - Every report goes to the root record (no `id`, no `progress`, no `title`). No OSC 9, OSC 777 or bare BEL was sent, which matches `preferredNotifChannel: auto` giving an unknown terminal nothing.
+    - With 7501 supported, Claude Code drops the status glyph from its OSC 0 title ("Claude Code", then a generated session name).
+  - **Decisions from the capture:**
+    - "Needs you" = `blocked`. Its notification uses `msg` as the body, for example "approve Bash: …".
+    - "Done" notifications fire on `working → done` for a tab that is off screen.
+    - Display priority stays blocked > error > working > done > idle (E4). Bell sits between error and working.
+    - `base64` is decoded by a 20-line function in `term::program_status`, so the planned `base64` crate (§11.6) is not added.
+- [x] Foreground process + argv detection → Claude badge (sidebar rows)
+- [x] OSC 7501 parser + records + query reply + status priority; OSC 9 / 777 / BEL → notifications when the tab is off screen; clicking a notification shows that tab
+- [x] Kitty keyboard protocol (flags push/pop/query, Shift+Enter, Super), tmux `allow-passthrough` unwrapping (notifications, 7501 and queries; OSC 8 links inside tmux rely on tmux's own support)
+  - `alacritty_terminal` 0.26 panics after 4096 pushes without a pop (it trims the title stack by mistake). The reader empties the keyboard stack before that, keeping the flags in use.
+- [x] OSC 8 hyperlinks and Cmd-click on file paths (open in the default app, `file:line` → `$VISUAL`/`$EDITOR` if set). Terminal editors open in a new tab; GUI editors are started directly. OSC 8 allows `http`, `https`, `mailto` and `file` only.
+- [x] Collapsed groups show "needs you" (sidebar, rail, strip). Errors and "needs you" are no longer covered by a bell (E4).
 - Tests: 7501 parser against the spec's limits and bad input; priority table; kitty encoding table; OSC 8 spans; notifications only for hidden tabs
 - **Done when:** with no integration set up, a claude tab shows working / needs you / done in the sidebar, and a hidden claude tab that needs you posts a notification that opens it.
+- **Result (2026-12-20):**
+  - Build, clippy and all 266 tests pass. Every enforced headless budget passes.
+  - `reflow_1m_s` (not enforced until P8) varied from 0.31 to 0.65 s on a busy machine. A side-by-side run of the code before P7 varied the same way.
+  - Checked in the dev app with a real `claude` (2.1.353): working, needs you and done in the sidebar; arrows, letters, Backspace and Shift+Enter; macOS accepted the notification when the hidden tab needed permission.
+  - Opening the tab from a notification is covered by a headless test only. Clicking a real banner, ⌘ keys inside Claude, held letters, IME and ⌘-click on links still need a hand check.
+  - Pending: `cargo xbench app`, with your OK.
 
 #### P8: Scrollback at scale (C3)
 - [ ] Spike: capturing rows that leave history (no fork vs vendoring), with numbers
@@ -973,21 +1018,22 @@ Read this first if you are picking the project up. Details for each milestone ar
 | P4 red count badges and tab hover cards | Done, pushed | `da469dd`, `3026dcc` |
 | P5 horizontal tab strip | Done, pushed | `d11311d`, `8ba206f` |
 | P6 `.vttconfig` export/import | Done and committed locally, **not pushed** | `b21cabd` |
-| P7–P11 (Claude Code: detection and OSC 7501, scrollback at scale, integration, panel, appearance and keys) | Not started | — |
+| P7 Claude detection, OSC 7501, kitty keys, links | Built and committed locally, **not pushed**; in-app benchmark pending | see `git log` |
+| P8–P11 (Claude Code: scrollback at scale, integration, panel, appearance and keys) | Not started | — |
 | P12 (Claude Code mod) | Brainstorm only; needs the user's go-ahead before any code | — |
 
-- Build, clippy (`-D warnings`) and all 233 tests pass at `b21cabd`.
+- Build, clippy (`-D warnings`) and all 266 tests pass with P7.
 - The headless benchmarks pass every enforced budget.
 - The two scrollback budgets are "pending P8" by design: 1M lines use about 4.8 GB, and the reflow takes 0.26–0.46 s.
 
 ### Next steps, in order
 
-1. **Finish P6.** Run `cargo xbench app`, which takes over the front window for about 3.5 minutes. Before running it:
+1. **Finish P6 and P7.** Run `cargo xbench app`, which takes over the front window for about 3.5 minutes. Before running it:
    - tell the user and get their OK;
    - ask them to close their VM and Rider and not touch the keyboard or mouse.
 
-   If every budget passes, record the result in P6, commit, and `git push origin main`. The user approves pushing each milestone after it passes; don't push without that.
-2. **P7 (B1).** Start with the planned PTY capture of a real `claude` under a temporary `CLAUDE_CONFIG_DIR`, to learn which OSC 7501 states, DECRQM and kitty queries Claude Code 2.1.345 actually sends. Write the findings into P7 before building on them.
+   If every budget passes, record the result in P6 and P7, commit, and `git push origin main`. The user approves pushing each milestone after it passes; don't push without that.
+2. **P7 hand checks** listed in its result (§11.9).
 3. **P8–P11**, as listed in §11.9. Before any milestone that writes to `~/.claude` (P9, P11):
    - test against a temporary `CLAUDE_CONFIG_DIR` first;
    - show the user the diff for their real file;
@@ -1017,6 +1063,7 @@ Read this first if you are picking the project up. Details for each milestone ar
 - **Computer use.**
   - The dev bundle (`dev.verticaltabterminal.app`) gets the full tier.
   - ⌘D sent by the tool makes the app lose focus; click the title-bar button instead.
+  - Pass `click_method` `app_post` or `sky_click`. The tool's `auto` click closed our window in every try, most likely by pressing the native close button through accessibility.
   - A crash dialog from another app (for example Warp's zsh) can steal focus; leave it alone.
 - **Tests and the real data folder.** Unit tests must never touch it. `store::data_dir()` returns a per-process temporary folder under `#[cfg(test)]`; keep it that way. One test once wrote `keymap.json` into the user's folder, and it was removed.
 - **The process-wide palette.** `theme::palette()` is shared by the whole process, so tests must not assert on it: parallel tests change it. Assert on the palette a setting selects instead.

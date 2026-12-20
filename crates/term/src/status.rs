@@ -16,6 +16,24 @@ pub enum Status {
     Error {
         code: i32,
     },
+    /// A program (OSC 7501 `blocked`) is waiting on the user, e.g. a permission prompt.
+    NeedsYou,
+    /// A program reported an error (OSC 7501 `error`); there is no exit code.
+    Failed,
+}
+
+/// The status to show when a program in the tab reports its own (OSC 7501): its report
+/// replaces the shell's view, which would only say "a program is running".
+pub fn with_program(shell: Status, top: Option<&crate::program_status::ProgramReport>) -> Status {
+    use crate::program_status::ProgramState;
+    match top.map(|r| r.state) {
+        None | Some(ProgramState::Clear) => shell,
+        Some(ProgramState::Blocked) => Status::NeedsYou,
+        Some(ProgramState::Error) => Status::Failed,
+        Some(ProgramState::Working) => Status::Running,
+        Some(ProgramState::Done) => Status::Done,
+        Some(ProgramState::Idle) => Status::Idle,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +169,36 @@ mod tests {
     fn without_integration_the_foreground_job_decides() {
         assert_eq!(run(&[ForegroundJob(true)]), Status::Running);
         assert_eq!(run(&[ForegroundJob(true), ForegroundJob(false)]), Status::Idle);
+    }
+
+    #[test]
+    fn program_reports_replace_the_shell_status() {
+        use crate::program_status::{Osc7501, parse};
+        let r = |b: &str| match parse(b.as_bytes()) {
+            Some(Osc7501::Report(r)) => r,
+            _ => unreachable!(),
+        };
+        assert_eq!(with_program(Status::Running, None), Status::Running);
+        assert_eq!(
+            with_program(Status::Running, Some(&r("state=blocked"))),
+            Status::NeedsYou
+        );
+        assert_eq!(
+            with_program(Status::Running, Some(&r("state=working"))),
+            Status::Running
+        );
+        assert_eq!(
+            with_program(Status::Running, Some(&r("state=done"))),
+            Status::Done
+        );
+        assert_eq!(
+            with_program(Status::Running, Some(&r("state=idle"))),
+            Status::Idle
+        );
+        assert_eq!(
+            with_program(Status::Idle, Some(&r("state=error"))),
+            Status::Failed
+        );
     }
 
     #[test]

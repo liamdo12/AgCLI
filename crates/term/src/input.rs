@@ -1,5 +1,5 @@
 //! Encodes keys, pastes and mouse events into the bytes a terminal program expects
-//! (xterm conventions).
+//! (xterm conventions, plus the kitty keyboard protocol when a program turns it on).
 
 use alacritty_terminal::term::TermMode;
 
@@ -17,6 +17,11 @@ pub struct KeyInput<'a> {
 /// Returns the bytes for keys the terminal handles itself, or `None` to let the text
 /// input system insert the character (plain typing, Option-composed characters, IME).
 pub fn encode_key(key: &KeyInput<'_>, mode: TermMode, option_as_meta: bool) -> Option<Vec<u8>> {
+    if mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL)
+        && let Some(encoded) = encode_kitty(key, mode, option_as_meta)
+    {
+        return encoded;
+    }
     if key.cmd {
         return None;
     }
@@ -99,6 +104,55 @@ pub fn encode_key(key: &KeyInput<'_>, mode: TermMode, option_as_meta: bool) -> O
         _ => return None,
     };
     Some(bytes)
+}
+
+/// Kitty keyboard protocol (flags 1 "disambiguate", 4 "report alternate keys" and 8
+/// "report all keys as escape codes"). Returns `None` to fall back to the legacy
+/// encoding (arrows, function keys and editing keys keep their xterm forms, which the
+/// protocol shares), or `Some(None)` to let the text input system insert the text.
+fn encode_kitty(key: &KeyInput<'_>, mode: TermMode, option_as_meta: bool) -> Option<Option<Vec<u8>>> {
+    let all_keys = mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC);
+    let alternates = mode.contains(TermMode::REPORT_ALTERNATE_KEYS);
+    // Option without Meta composes characters (é, ø…): that is text, not a key.
+    let alt = key.alt && option_as_meta;
+    let mods = 1 + u8::from(key.shift) + 2 * u8::from(alt) + 4 * u8::from(key.ctrl) + 8 * u8::from(key.cmd);
+    let csi_u = |code: u32, shifted: Option<char>| -> Vec<u8> {
+        let alt_part = shifted.map(|c| format!(":{}", c as u32)).unwrap_or_default();
+        if mods > 1 {
+            format!("\x1b[{code}{alt_part};{mods}u")
+        } else {
+            format!("\x1b[{code}{alt_part}u")
+        }
+        .into_bytes()
+    };
+    let functional = |code: u32, legacy: &[u8]| -> Option<Option<Vec<u8>>> {
+        Some(Some(if mods == 1 && !all_keys {
+            legacy.to_vec()
+        } else {
+            csi_u(code, None)
+        }))
+    };
+    match key.key {
+        "escape" => Some(Some(csi_u(27, None))),
+        "enter" => functional(13, b"\r"),
+        "tab" => functional(9, b"\t"),
+        "backspace" => functional(127, &[0x7f]),
+        k => {
+            let c = if k == "space" { ' ' } else { single_char(k)? };
+            let plain_text = !key.ctrl && !key.cmd && !alt;
+            if key.key != "space" && key.alt && !option_as_meta && !key.ctrl && !key.cmd {
+                return Some(None);
+            }
+            if plain_text && !all_keys {
+                // Typing (with or without Shift) stays text.
+                return Some(None);
+            }
+            let base = c.to_ascii_lowercase();
+            let shifted =
+                (alternates && key.shift && base.is_ascii_lowercase()).then(|| base.to_ascii_uppercase());
+            Some(Some(csi_u(base as u32, shifted)))
+        }
+    }
 }
 
 fn single_char(key: &str) -> Option<char> {
@@ -227,6 +281,168 @@ mod tests {
             key: name,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn kitty_disambiguate_and_alternates_as_claude_code_asks() {
+        // Claude Code pushes flags 5 (disambiguate + report alternate keys).
+        let mode = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALTERNATE_KEYS;
+        let enc = |k: KeyInput<'_>, meta: bool| encode_key(&k, mode, meta);
+        let s = |b: Option<Vec<u8>>| b.map(|b| String::from_utf8(b).unwrap());
+        // Shift+Enter is distinguishable from Enter.
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    shift: true,
+                    ..key("enter")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[13;2u")
+        );
+        assert_eq!(enc(key("enter"), false), Some(b"\r".to_vec()));
+        assert_eq!(enc(key("tab"), false), Some(b"\t".to_vec()));
+        assert_eq!(enc(key("backspace"), false), Some(vec![0x7f]));
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    ctrl: true,
+                    ..key("backspace")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[127;5u")
+        );
+        // Escape is always unambiguous.
+        assert_eq!(s(enc(key("escape"), false)).as_deref(), Some("\x1b[27u"));
+        // Ctrl / Super (⌘) / Meta combinations use CSI u with the base key.
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    ctrl: true,
+                    ..key("c")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[99;5u")
+        );
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    cmd: true,
+                    ..key("j")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[106;9u")
+        );
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    cmd: true,
+                    shift: true,
+                    ..key("k")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[107:75;10u"),
+            "shifted alternate reported with flag 4"
+        );
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    alt: true,
+                    ..key("b")
+                },
+                true
+            ))
+            .as_deref(),
+            Some("\x1b[98;3u")
+        );
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    ctrl: true,
+                    ..key("space")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[32;5u")
+        );
+        // Plain and shifted typing, and Option-composed characters, stay text.
+        assert_eq!(enc(key("a"), false), None);
+        assert_eq!(
+            enc(
+                KeyInput {
+                    shift: true,
+                    ..key("a")
+                },
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            enc(
+                KeyInput {
+                    alt: true,
+                    ..key("e")
+                },
+                false
+            ),
+            None
+        );
+        // Arrows and function keys keep their shared xterm forms.
+        assert_eq!(enc(key("up"), false), Some(b"\x1b[A".to_vec()));
+        assert_eq!(
+            s(enc(
+                KeyInput {
+                    shift: true,
+                    ..key("up")
+                },
+                false
+            ))
+            .as_deref(),
+            Some("\x1b[1;2A")
+        );
+        assert_eq!(enc(key("f5"), false), Some(b"\x1b[15~".to_vec()));
+    }
+
+    #[test]
+    fn kitty_report_all_keys() {
+        let mode = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC;
+        let s = |k: KeyInput<'_>| encode_key(&k, mode, false).map(|b| String::from_utf8(b).unwrap());
+        assert_eq!(s(key("a")).as_deref(), Some("\x1b[97u"));
+        assert_eq!(
+            s(KeyInput {
+                shift: true,
+                ..key("a")
+            })
+            .as_deref(),
+            Some("\x1b[97;2u")
+        );
+        assert_eq!(s(key("enter")).as_deref(), Some("\x1b[13u"));
+        assert_eq!(s(key("tab")).as_deref(), Some("\x1b[9u"));
+    }
+
+    #[test]
+    fn cmd_keys_go_nowhere_without_kitty() {
+        assert_eq!(
+            encode_key(
+                &KeyInput {
+                    cmd: true,
+                    ..key("j")
+                },
+                TermMode::empty(),
+                false
+            ),
+            None
+        );
     }
 
     #[test]

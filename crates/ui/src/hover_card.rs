@@ -120,6 +120,8 @@ fn status_label(status: TabStatus) -> (String, u32) {
         TabStatus::Done => ("Exited 0".into(), theme::text::secondary()),
         TabStatus::Error { code } => (format!("Exited {code}"), theme::status::error_text()),
         TabStatus::Bell => ("Needs attention".into(), theme::status::bell()),
+        TabStatus::NeedsYou => ("Needs you".into(), theme::status::bell()),
+        TabStatus::Failed => ("Error".into(), theme::status::error_text()),
     }
 }
 

@@ -29,8 +29,8 @@ fn tint(hex: u32, amount: f32) -> u32 {
 fn status_colour(status: TabStatus) -> u32 {
     match status {
         TabStatus::Running => theme::status::running(),
-        TabStatus::Error { .. } => theme::status::error(),
-        TabStatus::Bell => theme::status::bell(),
+        TabStatus::Error { .. } | TabStatus::Failed => theme::status::error(),
+        TabStatus::Bell | TabStatus::NeedsYou => theme::status::bell(),
         TabStatus::Idle | TabStatus::Done => theme::status::idle(),
     }
 }
@@ -59,7 +59,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
         let signals = crate::settings::group_signals(s, id, cx);
         let errors = s
             .group_tabs(id)
-            .filter(|t| matches!(t.status, TabStatus::Error { .. }))
+            .filter(|t| matches!(t.status, TabStatus::Error { .. } | TabStatus::Failed))
             .count();
         let tip = format!(
             "{} · {} tab{} · {} error{}",
@@ -92,7 +92,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                 }))
                 .child(letter)
                 .child(
-                    // The tab count as the red pill; a bell or error shows as a dot.
+                    // The tab count as the red pill; "needs you", an error or a bell shows as a dot.
                     crate::count_badge::count_badge(format!("rail-group-count-{}", id.0), signals.tabs)
                         .debug_selector(move || format!("rail-group-count-{}", id.0))
                         .absolute()
@@ -101,7 +101,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                         .border_1()
                         .border_color(rgb(theme::bg::sidebar())),
                 )
-                .when(signals.error || signals.bell, |tile| {
+                .when(signals.needs_you || signals.error || signals.bell, |tile| {
                     tile.child(
                         div()
                             .absolute()
@@ -111,7 +111,7 @@ pub(crate) fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoEl
                             .rounded_full()
                             .border_1()
                             .border_color(rgb(theme::bg::sidebar()))
-                            .bg(rgb(if signals.error {
+                            .bg(rgb(if signals.error && !signals.needs_you {
                                 theme::status::error()
                             } else {
                                 theme::status::bell()

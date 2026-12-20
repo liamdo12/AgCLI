@@ -68,6 +68,12 @@ pub enum TerminalViewEvent {
     TitleChanged,
     /// The panel received keyboard focus (e.g. it was clicked).
     Focused,
+    /// ⌘-click on `file:line[:column]`: open it at that line in the user's editor.
+    OpenFileAtLine {
+        path: std::path::PathBuf,
+        line: u32,
+        column: Option<u32>,
+    },
 }
 
 /// Cells of the link under the pointer: viewport row and `start..end` columns.
@@ -119,7 +125,11 @@ impl TerminalView {
                     cx.emit(TerminalViewEvent::TitleChanged);
                     cx.notify();
                 }
-                SessionEvent::Bell | SessionEvent::StatusChanged(_) => {}
+                SessionEvent::Bell
+                | SessionEvent::StatusChanged(_)
+                | SessionEvent::ProgramAttention(_)
+                | SessionEvent::ClaudeChanged(_)
+                | SessionEvent::Notification { .. } => {}
             }),
             cx.on_focus_in(&focus, window, |this, _, cx| this.focus_changed(true, cx)),
             cx.on_focus_out(&focus, window, |this, _, _, cx| this.focus_changed(false, cx)),
@@ -472,6 +482,10 @@ impl TerminalView {
         let cwd = session.cwd().cloned();
         let term = session.core().term().lock();
         let (col, row, _, _) = self.hit_test(position, 0)?;
+        // A hyperlink the program set (OSC 8) wins over what the text looks like.
+        if let Some((start, end, target)) = links::hyperlink_at(&*term, row, col) {
+            return Some((HoveredLink { row, start, end }, target));
+        }
         let (text, columns) = links::row_text(&term, row);
         drop(term);
         let index = columns.iter().rposition(|c| *c <= col)?;
@@ -494,14 +508,20 @@ impl TerminalView {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        // ⌘-click opens a URL in the browser or a file with its default app.
+        // ⌘-click opens a URL in the browser, a `file:line` in the editor, or a file
+        // with its default app.
         if event.button == MouseButton::Left
             && event.modifiers.platform
             && let Some((_, target)) = self.link_under(event.position, cx)
         {
             match target {
                 LinkTarget::Url(url) => cx.open_url(&url),
-                LinkTarget::Path(path) => cx.open_with_system(&path),
+                LinkTarget::Path {
+                    path,
+                    line: Some(line),
+                    column,
+                } => cx.emit(TerminalViewEvent::OpenFileAtLine { path, line, column }),
+                LinkTarget::Path { path, .. } => cx.open_with_system(&path),
             }
             return;
         }

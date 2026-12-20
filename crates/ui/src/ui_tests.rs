@@ -455,6 +455,136 @@ fn status_follows_commands_without_shell_integration(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn program_status_reports_drive_a_hidden_tab_and_notify(cx: &mut TestAppContext) {
+    use model::TabStatus;
+    cx.update(|cx| cx.set_app_identity("dev.verticaltabterminal.test", "AgCLI"));
+    let (_h, ws, cx) = open(cx, 2);
+    let focused = session(&ws, cx).layout.focused;
+    let hidden = tab_ids(&ws, cx).into_iter().find(|t| *t != focused).unwrap();
+    assert!(!session(&ws, cx).is_shown(hidden));
+    let terminal = ws.read_with(cx, |ws, _| ws.terminal(hidden).cloned()).unwrap();
+    let status = |cx: &mut VisualTestContext| session(&ws, cx).tab(hidden).unwrap().status;
+
+    // What Claude Code sends (captured from 2.1.345): blocked with a base64 summary
+    // ("approve Bash: ls"), then working and done. `sleep` keeps a program in front,
+    // as Claude Code would be.
+    let script = "sh -c \"printf '\\033]7501;state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==\\007'; \
+                  sleep 2; printf '\\033]7501;state=working:app=claude-code\\007'; sleep 1; \
+                  printf '\\033]7501;state=done:app=claude-code\\007'; sleep 4\"\r";
+    terminal.read_with(cx, |t, _| t.write(script.as_bytes().to_vec()));
+    assert!(
+        wait_for(cx, |cx| status(cx) == TabStatus::NeedsYou),
+        "blocked shows Needs you"
+    );
+    assert!(
+        session(&ws, cx).tab(hidden).unwrap().claude,
+        "reported app marks the tab as Claude"
+    );
+    let shown = cx.shown_system_notifications();
+    let needs = shown
+        .iter()
+        .find(|n| n.title.contains("Claude needs you"))
+        .expect("a notification for the hidden tab");
+    assert_eq!(needs.body.as_ref(), "approve Bash: ls");
+
+    assert!(
+        wait_for(cx, |cx| status(cx) == TabStatus::Done),
+        "working then done"
+    );
+    assert!(
+        cx.shown_system_notifications()
+            .iter()
+            .any(|n| n.title.contains("Claude finished")),
+        "done notifies too"
+    );
+    // When the program quits, its reports go and the shell's status shows again.
+    assert!(wait_for(cx, |cx| !session(&ws, cx).tab(hidden).unwrap().claude));
+    assert_ne!(status(cx), TabStatus::NeedsYou);
+
+    // A tab on screen gets the status but no notification.
+    let before = cx.shown_system_notifications().len();
+    let visible = ws.read_with(cx, |ws, _| ws.terminal(focused).cloned()).unwrap();
+    visible.read_with(cx, |t, _| {
+        t.write(b"sh -c \"printf '\\033]7501;state=blocked:app=claude-code\\007'; sleep 3\"\r".to_vec())
+    });
+    assert!(wait_for(cx, |cx| session(&ws, cx).tab(focused).unwrap().status
+        == TabStatus::NeedsYou));
+    assert_eq!(cx.shown_system_notifications().len(), before);
+}
+
+#[gpui::test]
+fn clicking_a_notification_opens_its_tab(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let focused = session(&ws, cx).layout.focused;
+    let hidden = tab_ids(&ws, cx).into_iter().find(|t| *t != focused).unwrap();
+    let key = ws.read_with(cx, |ws, _| ws.key);
+    cx.update(|_, cx| {
+        cx.defer(move |cx| {
+            let response = gpui::SystemNotificationResponse {
+                tag: crate::notify::tag(key, hidden).into(),
+                action_id: None,
+            };
+            crate::notify::handle_response(response, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(session(&ws, cx).layout.focused, hidden);
+    assert!(session(&ws, cx).is_shown(hidden));
+}
+
+#[gpui::test]
+fn a_collapsed_group_shows_that_a_tab_needs_you(cx: &mut TestAppContext) {
+    let (_h, ws, cx) = open(cx, 2);
+    let focused = session(&ws, cx).layout.focused;
+    let hidden = tab_ids(&ws, cx).into_iter().find(|t| *t != focused).unwrap();
+    let apply = |cx: &mut VisualTestContext, command: model::Command| {
+        ws.update_in(cx, |ws, window, cx| ws.apply(command, window, cx));
+        cx.run_until_parked();
+    };
+    let new_group = model::Command::NewGroup {
+        tabs: vec![hidden],
+        cwd: "/".into(),
+    };
+    apply(cx, new_group);
+    let group = session(&ws, cx).tab(hidden).unwrap().group.unwrap();
+    let selector: &'static str = Box::leak(format!("group-needs-you-{}", group.0).into_boxed_str());
+    let needs_you = model::Command::SetStatus {
+        tab: hidden,
+        status: model::TabStatus::NeedsYou,
+    };
+    apply(
+        cx,
+        model::Command::SetGroupCollapsed {
+            group,
+            collapsed: true,
+        },
+    );
+    assert!(cx.debug_bounds(selector).is_none());
+    apply(cx, needs_you);
+    assert!(cx.debug_bounds(selector).is_some());
+}
+
+#[gpui::test]
+fn program_status_survives_polls_when_the_program_is_the_shell(cx: &mut TestAppContext) {
+    use model::TabStatus;
+    let (_h, ws, cx) = open(cx, 1);
+    let tab = session(&ws, cx).layout.focused;
+    let terminal = ws.read_with(cx, |ws, _| ws.terminal(tab).cloned()).unwrap();
+    let status = |cx: &mut VisualTestContext| session(&ws, cx).tab(tab).unwrap().status;
+    // `exec` replaces the shell, so the reporting program is the shell's own process
+    // group (as with `exec claude`, or Claude Code set as the shell).
+    terminal.read_with(cx, |t, _| {
+        t.write(b"exec sh -c \"printf '\\033]7501;state=blocked:app=claude-code\\007'; sleep 6\"\r".to_vec())
+    });
+    assert!(wait_for(cx, |cx| status(cx) == TabStatus::NeedsYou));
+    for _ in 0..3 {
+        let_time_pass(cx, std::time::Duration::from_millis(200));
+    }
+    assert_eq!(status(cx), TabStatus::NeedsYou, "the 1 s poll keeps the report");
+    assert!(session(&ws, cx).tab(tab).unwrap().claude);
+}
+
+#[gpui::test]
 fn bad_settings_keep_the_last_good_ones_and_block_saving(cx: &mut TestAppContext) {
     let (_h, _ws, cx) = open(cx, 1);
     let dir = tempfile::tempdir().unwrap();

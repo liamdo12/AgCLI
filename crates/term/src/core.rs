@@ -26,7 +26,7 @@ use alacritty_terminal::tty::{self, Options, Pty, Shell};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use futures::channel::mpsc::UnboundedSender;
 
-use crate::osc::{OscScanner, ShellEvent};
+use crate::osc::{OscScanner, Query, ShellEvent};
 use crate::palette;
 use crate::record::{Recorder, RecordingHeader};
 use crate::spawn::{SpawnOptions, base_env};
@@ -177,6 +177,7 @@ pub struct TerminalCore {
     stats: Arc<CoreStats>,
     input: mpsc::Sender<Vec<u8>>,
     size: Arc<Mutex<TermSize>>,
+    grid_options: Arc<Mutex<GridOptions>>,
     dirty: Arc<AtomicBool>,
     shell_pid: u32,
     master_fd: RawFd,
@@ -247,6 +248,7 @@ impl TerminalCore {
             size: shared_size.clone(),
         };
         let config = grid_config(options.scrollback_lines, options.cursor);
+        let grid_options = Arc::new(Mutex::new((options.scrollback_lines, options.cursor)));
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy)));
         let dirty = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(CoreStats::default());
@@ -259,6 +261,9 @@ impl TerminalCore {
                 events: events.clone(),
                 stats: stats.clone(),
                 recorder,
+                replies: input_tx.clone(),
+                size: shared_size.clone(),
+                grid_options: grid_options.clone(),
             };
             move || reader.run()
         })?;
@@ -284,6 +289,7 @@ impl TerminalCore {
             stats,
             input: input_tx,
             size: shared_size,
+            grid_options,
             dirty,
             shell_pid,
             master_fd,
@@ -331,7 +337,9 @@ impl TerminalCore {
     /// Applies settings that live in the grid: scrollback length and the cursor shape
     /// used until a program asks for another (DECSCUSR).
     pub fn configure(&self, scrollback: usize, cursor: crate::snapshot::CursorKind) {
-        self.term.lock().set_options(grid_config(scrollback, cursor));
+        let mut term = self.term.lock();
+        *self.grid_options.lock().unwrap_or_else(|e| e.into_inner()) = (scrollback, cursor);
+        term.set_options(grid_config(scrollback, cursor));
     }
 
     pub fn size(&self) -> TermSize {
@@ -386,7 +394,7 @@ fn grid_config(scrollback: usize, cursor: crate::snapshot::CursorKind) -> Config
             shape,
             blinking: false,
         },
-        kitty_keyboard: false,
+        kitty_keyboard: true,
         ..Config::default()
     }
 }
@@ -424,15 +432,82 @@ struct Reader {
     events: UnboundedSender<TermEvent>,
     stats: Arc<CoreStats>,
     recorder: Option<Recorder>,
+    /// Replies to queries the scanner answers (sent through the writer, in order with
+    /// the parser's own replies).
+    replies: mpsc::Sender<Vec<u8>>,
+    size: Arc<Mutex<TermSize>>,
+    grid_options: Arc<Mutex<GridOptions>>,
+}
+
+/// Scrollback length and default cursor, as last given to the grid.
+type GridOptions = (usize, crate::snapshot::CursorKind);
+
+/// `alacritty_terminal` panics when a program pushes kitty keyboard flags 4096 times
+/// without popping them, so the stack is emptied before it gets that deep.
+const MAX_KEYBOARD_PUSHES: usize = 3000;
+/// Holds at most 2048 pushes (`CSI > u` is four bytes), which fit an emptied stack.
+const GUARDED_CHUNK: usize = 8 * 1024;
+
+/// Empties both screens' keyboard stacks but keeps the flags in use now. Changing the
+/// `kitty_keyboard` option is the only way the library offers to do that.
+fn empty_keyboard_stack(term: &mut TerminalTerm, (scrollback, cursor): GridOptions) {
+    use alacritty_terminal::term::TermMode;
+    use alacritty_terminal::vte::ansi::{Handler, KeyboardModes};
+    let mut flags = KeyboardModes::NO_MODE;
+    for (mode, flag) in [
+        (
+            TermMode::DISAMBIGUATE_ESC_CODES,
+            KeyboardModes::DISAMBIGUATE_ESC_CODES,
+        ),
+        (TermMode::REPORT_EVENT_TYPES, KeyboardModes::REPORT_EVENT_TYPES),
+        (
+            TermMode::REPORT_ALTERNATE_KEYS,
+            KeyboardModes::REPORT_ALTERNATE_KEYS,
+        ),
+        (
+            TermMode::REPORT_ALL_KEYS_AS_ESC,
+            KeyboardModes::REPORT_ALL_KEYS_AS_ESC,
+        ),
+        (
+            TermMode::REPORT_ASSOCIATED_TEXT,
+            KeyboardModes::REPORT_ASSOCIATED_TEXT,
+        ),
+    ] {
+        if term.mode().contains(mode) {
+            flags |= flag;
+        }
+    }
+    let config = grid_config(scrollback, cursor);
+    term.set_options(Config {
+        kitty_keyboard: false,
+        ..config.clone()
+    });
+    term.set_options(config);
+    if flags != KeyboardModes::NO_MODE {
+        term.push_keyboard_mode(flags);
+    }
 }
 
 impl Reader {
+    fn answer(&self, query: Query) {
+        let reply = match query {
+            Query::ProgramStatus => crate::program_status::QUERY_REPLY.to_vec(),
+            Query::Version => format!("\x1bP>|AgCLI {}\x1b\\", env!("CARGO_PKG_VERSION")).into_bytes(),
+            Query::CellSize => {
+                let size = *self.size.lock().unwrap_or_else(|e| e.into_inner());
+                format!("\x1b[6;{};{}t", size.cell_height, size.cell_width).into_bytes()
+            }
+        };
+        let _ = self.replies.send(reply);
+    }
+
     /// Reads until the PTY closes. Each read (at most 64 KB, usually about 1 KB on macOS)
     /// is parsed under one short lock, so the UI never waits more than about a millisecond.
     fn run(mut self) {
         let mut buf = vec![0u8; 64 * 1024];
         let mut parser: Processor<StdSyncHandler> = Processor::new();
         let mut scanner = OscScanner::default();
+        let mut keyboard_pushes = 0;
         let fd = self.file.as_raw_fd();
         loop {
             // During a synchronized update (DEC 2026) the parser buffers output until the
@@ -458,13 +533,35 @@ impl Reader {
             {
                 self.recorder = None;
             }
+            // Scanned before parsing, so a reply to `OSC 7501 ; ?` is written before the
+            // parser answers the DA1 the program sends right after it.
             for event in scanner.scan(bytes) {
-                let _ = self.events.unbounded_send(TermEvent::Shell(event));
+                match event {
+                    ShellEvent::Query(query) => self.answer(query),
+                    event => {
+                        let _ = self.events.unbounded_send(TermEvent::Shell(event));
+                    }
+                }
             }
+            let new_pushes = scanner.take_keyboard_pushes();
+            keyboard_pushes += new_pushes;
             {
                 let mut term = self.term.lock();
                 let start = Instant::now();
-                parser.advance(&mut *term, bytes);
+                if new_pushes > 0 && keyboard_pushes > MAX_KEYBOARD_PUSHES {
+                    let options = *self.grid_options.lock().unwrap_or_else(|e| e.into_inner());
+                    for chunk in bytes.chunks(GUARDED_CHUNK) {
+                        // A synchronized update may be holding back pushes already counted.
+                        if parser.sync_timeout().sync_timeout().is_some() {
+                            parser.stop_sync(&mut *term);
+                        }
+                        empty_keyboard_stack(&mut term, options);
+                        parser.advance(&mut *term, chunk);
+                    }
+                    keyboard_pushes = new_pushes.min(GUARDED_CHUNK / 4);
+                } else {
+                    parser.advance(&mut *term, bytes);
+                }
                 let held = start.elapsed().as_micros() as u64;
                 self.stats.max_lock_hold_us.fetch_max(held, Ordering::Relaxed);
             }
@@ -619,6 +716,72 @@ mod tests {
         );
         let events = collect_until_exit(&mut rx, Duration::from_secs(10));
         assert_eq!(events.last(), Some(&TermEvent::Exited(Some(0))));
+    }
+
+    #[test]
+    fn answers_program_status_version_and_cell_size_before_da1() {
+        // Claude Code sends `OSC 7501 ; ?` then DA1 and treats a DA1 reply that arrives
+        // first as "not supported", so the order of the replies matters.
+        let expected = [
+            crate::program_status::QUERY_REPLY.to_vec(),
+            format!("\x1bP>|AgCLI {}\x1b\\", env!("CARGO_PKG_VERSION")).into_bytes(),
+            b"\x1b[6;16;8t".to_vec(),
+            b"\x1b[?6c".to_vec(),
+        ]
+        .concat();
+        let out = tempfile::NamedTempFile::new().unwrap();
+        let script = format!(
+            "stty raw -echo; printf '\\033]7501;?\\007\\033[>0q\\033[16t\\033[c'; \
+             dd bs=1 count={} of='{}' 2>/dev/null; stty sane; exit 0",
+            expected.len(),
+            out.path().display()
+        );
+        let (_core, mut rx) = spawn_sh(&script);
+        let events = collect_until_exit(&mut rx, Duration::from_secs(10));
+        assert_eq!(events.last(), Some(&TermEvent::Exited(Some(0))));
+        let got = std::fs::read(out.path()).unwrap();
+        assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected));
+        // Queries are answered by the reader and never reach the UI.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, TermEvent::Shell(ShellEvent::Query(_))))
+        );
+    }
+
+    #[test]
+    fn endless_keyboard_mode_pushes_do_not_stop_the_tab() {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::term::TermMode;
+        // Plainly, on the alternate screen, and held back by a synchronized update.
+        for (before, after) in [
+            ("", ""),
+            ("\\033[?1049h", "\\033[?1049l"),
+            ("\\033[?2026h", "\\033[?2026l"),
+        ] {
+            let (core, mut rx) = spawn_sh(&format!(
+                "printf '{before}'; yes \"$(printf '\\033[>5u')\" | head -n 20000 | tr -d '\\n'; \
+                 printf '{after}\\033[>5uafter'; exit 0"
+            ));
+            let events = collect_until_exit(&mut rx, Duration::from_secs(10));
+            assert_eq!(events.last(), Some(&TermEvent::Exited(Some(0))));
+            let term = core.term().lock();
+            let row: String = (0..5).map(|c| term.grid()[Line(0)][Column(c)].c).collect();
+            assert_eq!(row, "after", "{before:?}");
+            assert!(term.mode().contains(TermMode::DISAMBIGUATE_ESC_CODES));
+        }
+    }
+
+    #[test]
+    fn forwards_program_status_reports() {
+        let (_core, mut rx) =
+            spawn_sh("printf '\\033]7501;state=blocked:app=claude-code:kind=permission\\007'; sleep 0.2");
+        let events = collect_until_exit(&mut rx, Duration::from_secs(10));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TermEvent::Shell(ShellEvent::Program(r))
+                if r.state == crate::program_status::ProgramState::Blocked
+        )));
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod osc;
 pub mod palette;
 pub mod preview;
 pub mod process;
+pub mod program_status;
 pub mod record;
 pub mod snapshot;
 pub mod spawn;

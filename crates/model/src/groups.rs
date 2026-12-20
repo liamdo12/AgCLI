@@ -29,6 +29,8 @@ pub struct GroupSignals {
     pub bell: bool,
     pub error: bool,
     pub running: bool,
+    /// A program in the group is waiting on the user.
+    pub needs_you: bool,
 }
 
 impl Session {
@@ -42,8 +44,9 @@ impl Session {
                 s.tabs += 1;
                 match tab.status {
                     TabStatus::Bell => s.bell = true,
-                    TabStatus::Error { .. } => s.error = true,
+                    TabStatus::Error { .. } | TabStatus::Failed => s.error = true,
                     TabStatus::Running => s.running = true,
+                    TabStatus::NeedsYou => s.needs_you = true,
                     TabStatus::Idle | TabStatus::Done => {}
                 }
                 s
@@ -117,6 +120,7 @@ impl Session {
             custom_title: None,
             status: TabStatus::Idle,
             status_under_bell: TabStatus::Idle,
+            claude: false,
         });
         let mut effects = self.new_group(&[tab], cwd.clone(), ids).unwrap_or_default();
         self.show_in_focused_panel(tab);
@@ -161,6 +165,7 @@ impl Session {
                 custom_title: None,
                 status: TabStatus::Idle,
                 status_under_bell: TabStatus::Idle,
+                claude: false,
             });
             effects.push(Effect::SpawnTab { tab, cwd });
         }
@@ -576,7 +581,16 @@ mod tests {
         )
         .unwrap();
         let signals = s.group_signals(g);
-        assert!(signals.bell && signals.error && !signals.running);
+        assert!(signals.bell && signals.error && !signals.running && !signals.needs_you);
+        s.apply(
+            Command::SetStatus {
+                tab: t[2],
+                status: TabStatus::NeedsYou,
+            },
+            &mut ids,
+        )
+        .unwrap();
+        assert!(s.group_signals(g).needs_you);
     }
 
     #[test]

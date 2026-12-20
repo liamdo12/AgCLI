@@ -3,6 +3,7 @@
 #
 #   scripts/dev-bundle.sh            # create dist/dev/AgCLI.app and register it
 #   scripts/dev-bundle.sh --open     # ...and launch it with a throwaway data folder
+#   VTT_DEV_DATA=<dir> scripts/dev-bundle.sh --open   # ...using a prepared data folder
 #   scripts/dev-bundle.sh --clean    # quit it, unregister it and delete it
 #
 # The bundle is signed with your development certificate when you have one (so
@@ -47,7 +48,8 @@ sign_bundle "$APP"
 echo "created $APP"
 
 if [[ "${1:-}" == "--open" ]]; then
-  DATA="$(mktemp -d -t vtt-dev-data)"
+  # VTT_DEV_DATA reuses a prepared data folder (e.g. with a test settings.json).
+  DATA="${VTT_DEV_DATA:-$(mktemp -d -t vtt-dev-data)}"
   open --env "VTT_DATA_DIR=$DATA" "$APP"
   echo "launched with VTT_DATA_DIR=$DATA"
 fi

@@ -15,7 +15,7 @@ use crate::group_menu::GroupMenu;
 use crate::palette::PaletteMode;
 use crate::settings::Settings;
 use crate::store::{SessionStore, WindowKey, home_dir};
-use crate::terminal_session::{SessionEvent, TerminalSession};
+use crate::terminal_session::{ProgramAttention, SessionEvent, TerminalSession};
 use crate::terminal_view::{TerminalView, TerminalViewEvent};
 use crate::title_bar::{TitleBarState, title_bar};
 use crate::{
@@ -327,6 +327,29 @@ impl Workspace {
         }
     }
 
+    /// Posts a notification for an event in a tab that isn't on screen. `body` replaces
+    /// the default detail (group and folder).
+    fn notify_hidden(
+        &mut self,
+        tab: TabId,
+        event: crate::notify::Event,
+        body: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.is_shown(tab) {
+            return;
+        }
+        let Some(t) = self.session.tab(tab) else { return };
+        let title = display_title(t);
+        let detail = body.filter(|b| !b.is_empty()).unwrap_or_else(|| {
+            t.group
+                .and_then(|g| self.session.group(g))
+                .map(|g| format!("{} · {}", g.name, display_path(&t.cwd)))
+                .unwrap_or_else(|| display_path(&t.cwd))
+        });
+        crate::notify::notify(self.key, tab, event, &title, &detail, cx);
+    }
+
     /// Notifies when a command that ran long enough finishes in a tab that isn't on screen.
     fn track_long_command(&mut self, tab: TabId, status: term::status::Status, cx: &mut Context<Self>) {
         use term::status::Status;
@@ -334,7 +357,9 @@ impl Workspace {
             Status::Running => {
                 self.running_since.insert(tab, std::time::Instant::now());
             }
-            Status::Done | Status::Error { .. } | Status::Idle => {
+            // A program waiting on the user hasn't finished.
+            Status::NeedsYou => {}
+            Status::Done | Status::Error { .. } | Status::Failed | Status::Idle => {
                 let Some(started) = self.running_since.remove(&tab) else {
                     return;
                 };
@@ -364,21 +389,35 @@ impl Workspace {
     ) {
         let command = match event {
             SessionEvent::Bell => {
-                if !self.session.is_shown(tab)
-                    && let Some(t) = self.session.tab(tab)
-                {
-                    let title = display_title(t);
-                    let detail = t
-                        .group
-                        .and_then(|g| self.session.group(g))
-                        .map(|g| format!("{} · {}", g.name, display_path(&t.cwd)))
-                        .unwrap_or_else(|| display_path(&t.cwd));
-                    crate::notify::notify(self.key, tab, crate::notify::Event::Bell, &title, &detail, cx);
-                }
+                self.notify_hidden(tab, crate::notify::Event::Bell, None, cx);
                 Command::Bell(tab)
             }
+            SessionEvent::ProgramAttention(attention) => {
+                let (event, body) = match attention {
+                    ProgramAttention::NeedsYou { app, msg } => (
+                        crate::notify::Event::ProgramNeedsYou { app: app.clone() },
+                        msg.clone(),
+                    ),
+                    ProgramAttention::Finished { app } => {
+                        (crate::notify::Event::ProgramDone { app: app.clone() }, None)
+                    }
+                };
+                self.notify_hidden(tab, event, body, cx);
+                return;
+            }
+            SessionEvent::ClaudeChanged(claude) => Command::SetClaude { tab, claude: *claude },
+            SessionEvent::Notification { title, body } => {
+                let event = crate::notify::Event::Program { title: title.clone() };
+                self.notify_hidden(tab, event, Some(body.clone()), cx);
+                return;
+            }
             SessionEvent::StatusChanged(status) => {
-                self.track_long_command(tab, *status, cx);
+                if session.read(cx).program_reporting() {
+                    // The program reports its own progress; it isn't a long shell command.
+                    self.running_since.remove(&tab);
+                } else {
+                    self.track_long_command(tab, *status, cx);
+                }
                 Command::SetStatus {
                     tab,
                     status: tab_status(*status),
@@ -439,9 +478,66 @@ impl Workspace {
                             this.apply(Command::Activate(tab), window, cx);
                         }
                     }
+                    TerminalViewEvent::OpenFileAtLine { path, line, column } => {
+                        this.open_file_at_line(tab, path.clone(), *line, *column, window, cx)
+                    }
                 });
             self.views.insert(tab, (view, subscription));
         }
+    }
+
+    /// Opens `path` at `line` in the user's editor. Finding the editor may ask a login
+    /// shell, so it runs off the UI thread. Terminal editors open in a new tab, shown
+    /// beside the tab the link was in when there is room.
+    fn open_file_at_line(
+        &mut self,
+        from: TabId,
+        path: std::path::PathBuf,
+        line: u32,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::editor::{self, EditorLaunch};
+        let resolve = cx.background_executor().spawn(async { editor::user_editor() });
+        cx.spawn_in(window, async move |this, cx| {
+            let editor_value = resolve.await;
+            let launch = editor::launch_for(editor_value.as_deref(), &path, Some(line), column);
+            this.update_in(cx, |this, window, cx| match launch {
+                EditorLaunch::System => cx.open_with_system(&path),
+                EditorLaunch::Spawn { program, args } => {
+                    if let Err(error) = editor::spawn(&program, &args) {
+                        tracing::warn!(%error, program, "could not start the editor");
+                        cx.open_with_system(&path);
+                    }
+                }
+                EditorLaunch::InTab(command) => {
+                    let group = this.session.tab(from).and_then(|t| t.group);
+                    let cwd = editor::folder_of(&path);
+                    this.apply(
+                        Command::NewTab {
+                            group,
+                            cwd,
+                            after: Some(from),
+                        },
+                        window,
+                        cx,
+                    );
+                    let new_tab = this.session.layout.focused;
+                    if let Some(terminal) = this.terminal(new_tab).cloned() {
+                        // The shell reads it once it has started (the PTY keeps typed input).
+                        terminal.read(cx).write(format!("{command}\r").into_bytes());
+                    }
+                    if this.session.layout.shown.len() < this.session.max_shown {
+                        this.apply(Command::ShowBeside(Some(from)), window, cx);
+                        this.apply(Command::Activate(new_tab), window, cx);
+                    }
+                    this.focus_terminal(window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Starts a new shell for a tab whose shell exited, in the tab's last folder.
@@ -751,6 +847,8 @@ pub(crate) fn tab_status(status: term::status::Status) -> TabStatus {
         term::status::Status::Running => TabStatus::Running,
         term::status::Status::Done => TabStatus::Done,
         term::status::Status::Error { code } => TabStatus::Error { code },
+        term::status::Status::NeedsYou => TabStatus::NeedsYou,
+        term::status::Status::Failed => TabStatus::Failed,
     }
 }
 

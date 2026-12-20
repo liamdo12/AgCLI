@@ -38,6 +38,11 @@ pub enum Command {
         tab: TabId,
         status: TabStatus,
     },
+    /// Whether Claude Code is the program in front of the tab.
+    SetClaude {
+        tab: TabId,
+        claude: bool,
+    },
     /// The tab's bell rang. Marks it as Bell unless it is focused.
     Bell(TabId),
     /// Put existing tabs into a new group (default name and next free colour).
@@ -163,17 +168,22 @@ impl Session {
             Command::SetStatus { tab, status } => {
                 let t = self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?;
                 // A bell stays visible until the tab is focused; remember what is under it.
-                if t.status == TabStatus::Bell && status != TabStatus::Bell {
+                // Waiting on the user and errors outrank the bell and show at once.
+                if t.status == TabStatus::Bell && status != TabStatus::Bell && !status.outranks_bell() {
                     t.status_under_bell = status;
                 } else {
                     t.status = status;
                 }
                 Vec::new()
             }
+            Command::SetClaude { tab, claude } => {
+                self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?.claude = claude;
+                Vec::new()
+            }
             Command::Bell(tab) => {
                 let focused = self.layout.focused == tab;
                 let t = self.tab_mut(tab).ok_or(ModelError::UnknownTab(tab))?;
-                if !focused && t.status != TabStatus::Bell {
+                if !focused && t.status != TabStatus::Bell && !t.status.outranks_bell() {
                     t.status_under_bell = t.status;
                     t.status = TabStatus::Bell;
                 }
@@ -269,6 +279,7 @@ impl Session {
                 custom_title: None,
                 status: TabStatus::Idle,
                 status_under_bell: TabStatus::Idle,
+                claude: false,
             },
         );
         self.replace_focused(id);
@@ -573,6 +584,32 @@ mod tests {
     }
 
     #[test]
+    fn errors_and_needs_you_outrank_the_bell() {
+        for status in [
+            TabStatus::Error { code: 2 },
+            TabStatus::Failed,
+            TabStatus::NeedsYou,
+        ] {
+            let (mut s, mut ids) = session_with(2);
+            let hidden = s.tabs[0].id;
+            let set = Command::SetStatus { tab: hidden, status };
+            // The bell neither covers it nor hides it when it comes later.
+            s.apply(set.clone(), &mut ids).unwrap();
+            s.apply(Command::Bell(hidden), &mut ids).unwrap();
+            assert_eq!(s.tab(hidden).unwrap().status, status);
+            let idle = Command::SetStatus {
+                tab: hidden,
+                status: TabStatus::Idle,
+            };
+            s.apply(idle, &mut ids).unwrap();
+            s.apply(Command::Bell(hidden), &mut ids).unwrap();
+            assert_eq!(s.tab(hidden).unwrap().status, TabStatus::Bell);
+            s.apply(set, &mut ids).unwrap();
+            assert_eq!(s.tab(hidden).unwrap().status, status);
+        }
+    }
+
+    #[test]
     fn title_and_cwd_changes_persist_only_when_different() {
         let (mut s, mut ids) = session_with(1);
         let t = s.tabs[0].id;
@@ -772,7 +809,7 @@ mod bell_tests {
         s.apply(
             Command::SetStatus {
                 tab: hidden,
-                status: TabStatus::Error { code: 2 },
+                status: TabStatus::Done,
             },
             &mut ids,
         )

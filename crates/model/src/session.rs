@@ -56,6 +56,17 @@ pub enum TabStatus {
         code: i32,
     },
     Bell,
+    /// A program is waiting on the user (OSC 7501 `blocked`).
+    NeedsYou,
+    /// A program reported an error without an exit code (OSC 7501 `error`).
+    Failed,
+}
+
+impl TabStatus {
+    /// Whether the status shows even when the tab's bell has rung.
+    pub fn outranks_bell(self) -> bool {
+        matches!(self, Self::NeedsYou | Self::Error { .. } | Self::Failed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +85,9 @@ pub struct Tab {
     /// The status a bell is covering; shown again when the bell is cleared.
     #[serde(skip)]
     pub status_under_bell: TabStatus,
+    /// Claude Code is the program in front (shown as a badge).
+    #[serde(skip)]
+    pub claude: bool,
 }
 
 impl Tab {
@@ -164,6 +178,7 @@ impl Session {
                 custom_title: None,
                 status: TabStatus::Idle,
                 status_under_bell: TabStatus::Idle,
+                claude: false,
             }],
             layout: Layout {
                 shown: vec![id],
@@ -189,6 +204,7 @@ impl Session {
             t.group = t.group.and_then(|g| group_map.get(&g).copied());
             t.status = TabStatus::Idle;
             t.status_under_bell = TabStatus::Idle;
+            t.claude = false;
         }
         out.layout.shown = out
             .layout

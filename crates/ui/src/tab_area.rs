@@ -171,8 +171,8 @@ fn gutter(split: Split) -> impl IntoElement {
 fn status_dot(status: TabStatus) -> impl IntoElement {
     let colour = match status {
         TabStatus::Running => theme::status::running(),
-        TabStatus::Error { .. } => theme::status::error(),
-        TabStatus::Bell => theme::status::bell(),
+        TabStatus::Error { .. } | TabStatus::Failed => theme::status::error(),
+        TabStatus::Bell | TabStatus::NeedsYou => theme::status::bell(),
         TabStatus::Idle | TabStatus::Done => theme::status::idle(),
     };
     div().size(px(7.)).flex_none().rounded_full().bg(rgb(colour))

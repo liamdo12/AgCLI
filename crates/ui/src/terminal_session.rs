@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt, StreamExt};
 use gpui::{Context, EventEmitter, Global, Task};
+use term::program_status::{ProgramRecords, ProgramState};
 use term::status::{Status, StatusInput, StatusMachine};
 use term::{ShellEvent, ShellSpec, SpawnOptions, TermEvent, TermSize, TerminalCore};
 
@@ -58,6 +59,26 @@ pub enum SessionEvent {
     Bell,
     StatusChanged(Status),
     Exited(Option<i32>),
+    /// Claude Code came to the front or left it.
+    ClaudeChanged(bool),
+    /// A program (OSC 7501) started waiting on the user, or finished its work.
+    ProgramAttention(ProgramAttention),
+    /// The program asked for a desktop notification (OSC 9 / OSC 777).
+    Notification {
+        title: Option<String>,
+        body: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProgramAttention {
+    /// `blocked`: e.g. a permission prompt. `msg` is the program's summary.
+    NeedsYou {
+        app: Option<String>,
+        msg: Option<String>,
+    },
+    /// `working` → `done`.
+    Finished { app: Option<String> },
 }
 
 pub struct TerminalSession {
@@ -66,6 +87,19 @@ pub struct TerminalSession {
     cwd: Option<PathBuf>,
     exit_code: Option<Option<i32>>,
     status: StatusMachine,
+    /// Claude Code is in front, and the foreground process group it was decided for.
+    claude: bool,
+    /// The last foreground process group inspected, and whether it was Claude Code.
+    claude_process: Option<(i32, bool)>,
+    /// Status reports from the program in front (OSC 7501); they replace the shell's
+    /// status while present.
+    program: ProgramRecords,
+    /// The foreground process group when the program last reported. Its reports end
+    /// when another group comes to the front (the program quit or was suspended). It
+    /// may be the shell itself, e.g. after `exec claude`.
+    program_pgid: Option<i32>,
+    /// The status last reported to listeners (shell status combined with the program's).
+    shown_status: Status,
     /// The shell reported its folder with OSC 7, so polling the cwd is not needed.
     osc7_seen: bool,
     /// When output last arrived (hover card "last output … ago").
@@ -177,6 +211,11 @@ impl TerminalSession {
             cwd,
             exit_code: None,
             status: StatusMachine::default(),
+            claude: false,
+            claude_process: None,
+            program: ProgramRecords::default(),
+            program_pgid: None,
+            shown_status: Status::default(),
             osc7_seen: false,
             last_output: std::time::Instant::now(),
             _events: events,
@@ -209,7 +248,17 @@ impl TerminalSession {
                     self.osc7_seen = true;
                     self.set_cwd(path, cx);
                 }
-                TermEvent::Shell(ShellEvent::PromptStart) => self.feed(StatusInput::PromptStart, cx),
+                TermEvent::Shell(ShellEvent::PromptStart) => {
+                    // A new prompt means the reporting program is gone.
+                    self.program.clear();
+                    self.feed(StatusInput::PromptStart, cx)
+                }
+                TermEvent::Shell(ShellEvent::Program(report)) => self.on_program_report(report, cx),
+                TermEvent::Shell(ShellEvent::Notification { title, body }) => {
+                    cx.emit(SessionEvent::Notification { title, body })
+                }
+                // Answered by the reader thread; never forwarded.
+                TermEvent::Shell(ShellEvent::Query(_)) => {}
                 TermEvent::Shell(ShellEvent::CommandStart) => self.feed(StatusInput::CommandStart, cx),
                 TermEvent::Shell(ShellEvent::CommandFinished { exit_code }) => {
                     self.feed(StatusInput::CommandFinished(exit_code), cx)
@@ -218,6 +267,7 @@ impl TerminalSession {
                 TermEvent::Exited(code) => {
                     tracing::info!(?code, "shell exited");
                     self.exit_code = Some(code);
+                    self.program.clear();
                     self.feed(StatusInput::ShellExited(code), cx);
                     cx.emit(SessionEvent::Exited(code));
                     repaint = true;
@@ -230,8 +280,46 @@ impl TerminalSession {
     }
 
     fn feed(&mut self, input: StatusInput, cx: &mut Context<Self>) {
-        if self.status.apply(input) {
-            cx.emit(SessionEvent::StatusChanged(self.status.status()));
+        self.status.apply(input);
+        self.publish_status(cx);
+    }
+
+    /// Emits `StatusChanged` if the shown status (shell + program) changed.
+    fn publish_status(&mut self, cx: &mut Context<Self>) {
+        let status = self.status();
+        if status != self.shown_status {
+            self.shown_status = status;
+            cx.emit(SessionEvent::StatusChanged(status));
+        }
+    }
+
+    fn on_program_report(&mut self, report: term::program_status::ProgramReport, cx: &mut Context<Self>) {
+        if self.exit_code.is_some() {
+            return;
+        }
+        let before = self.program.top().map(|r| r.state);
+        self.program_pgid = self.core.foreground_pgid();
+        if !self.program.apply(report) {
+            return;
+        }
+        let top = self.program.top().cloned();
+        let after = top.as_ref().map(|r| r.state);
+        self.publish_status(cx);
+        self.refresh_claude(cx);
+        let Some(top) = top else { return };
+        match (before, after) {
+            (b, Some(ProgramState::Blocked)) if b != Some(ProgramState::Blocked) => {
+                cx.emit(SessionEvent::ProgramAttention(ProgramAttention::NeedsYou {
+                    app: top.app,
+                    msg: top.msg,
+                }))
+            }
+            (Some(ProgramState::Working), Some(ProgramState::Done)) => {
+                cx.emit(SessionEvent::ProgramAttention(ProgramAttention::Finished {
+                    app: top.app,
+                }))
+            }
+            _ => {}
         }
     }
 
@@ -249,10 +337,17 @@ impl TerminalSession {
         if self.exit_code.is_some() {
             return;
         }
+        let running = self.core.has_foreground_job();
         if !self.status.is_integrated() {
-            let running = self.core.has_foreground_job();
             self.feed(StatusInput::ForegroundJob(running), cx);
         }
+        // The reporting program left the front without a new prompt (shells without
+        // integration, or a program that is the shell itself).
+        if !self.program.is_empty() && self.core.foreground_pgid() != self.program_pgid {
+            self.program.clear();
+            self.publish_status(cx);
+        }
+        self.refresh_claude(cx);
         if !self.osc7_seen
             && let Some(cwd) = term::process::cwd(self.core.shell_pid() as i32)
         {
@@ -260,9 +355,20 @@ impl TerminalSession {
         }
     }
 
-    /// What the tab is doing (Running / Done / Error / Idle).
+    /// What the tab is doing: the program's own report (OSC 7501) when it sends one,
+    /// else the shell's view (Running / Done / Error / Idle).
     pub fn status(&self) -> Status {
-        self.status.status()
+        term::status::with_program(self.status.status(), self.program.top())
+    }
+
+    /// True while a program in front reports its status (OSC 7501).
+    pub fn program_reporting(&self) -> bool {
+        !self.program.is_empty()
+    }
+
+    /// The program's latest summary (OSC 7501 `msg`), e.g. "approve Bash: …".
+    pub fn program_message(&self) -> Option<&str> {
+        self.program.top().and_then(|r| r.msg.as_deref())
     }
 
     /// Name of the program in front, if it is not the shell (e.g. `vim`).
@@ -272,9 +378,47 @@ impl TerminalSession {
 
     pub fn foreground_program(&self) -> Option<String> {
         let pgid = self.core.foreground_pgid()?;
-        (pgid != self.core.shell_pid() as i32)
-            .then(|| term::process::name(pgid))
-            .flatten()
+        if pgid == self.core.shell_pid() as i32 {
+            return None;
+        }
+        let name = term::process::name(pgid);
+        let args = term::process::args(pgid);
+        term::process::display_name(name.as_deref(), args.as_deref())
+    }
+
+    /// True when Claude Code is the program in front, by its own reports or its process.
+    pub fn is_claude(&self) -> bool {
+        self.claude
+    }
+
+    /// Re-decides [`Self::is_claude`]. The process is only inspected when the
+    /// foreground process group changed, so the 1 s poll stays one syscall per tab.
+    fn refresh_claude(&mut self, cx: &mut Context<Self>) {
+        let reported = self
+            .program
+            .top()
+            .and_then(|r| r.app.as_deref())
+            .is_some_and(|app| app == "claude-code");
+        let pgid = self
+            .core
+            .foreground_pgid()
+            .filter(|&p| p != self.core.shell_pid() as i32);
+        let by_process = match (pgid, self.claude_process) {
+            (None, _) => false,
+            (Some(p), Some((checked, is_claude))) if p == checked => is_claude,
+            (Some(p), _) => {
+                let is_claude = self
+                    .foreground_program()
+                    .is_some_and(|name| term::process::is_claude(&name));
+                self.claude_process = Some((p, is_claude));
+                is_claude
+            }
+        };
+        let claude = reported || by_process;
+        if claude != self.claude {
+            self.claude = claude;
+            cx.emit(SessionEvent::ClaudeChanged(claude));
+        }
     }
 
     pub fn core(&self) -> &TerminalCore {

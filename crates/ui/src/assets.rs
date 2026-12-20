@@ -27,6 +27,7 @@ icons![
     "plus",
     "prompt",
     "search",
+    "needs-you",
     "sidebar",
     "split"
 ];
@@ -59,6 +60,7 @@ pub mod icon {
     pub const FOLDER_PLUS: &str = "icons/folder-plus.svg";
     pub const GEAR: &str = "icons/gear.svg";
     pub const MORE: &str = "icons/more.svg";
+    pub const NEEDS_YOU: &str = "icons/needs-you.svg";
     pub const PLUS: &str = "icons/plus.svg";
     pub const PROMPT: &str = "icons/prompt.svg";
     pub const SEARCH: &str = "icons/search.svg";
@@ -82,6 +84,7 @@ mod tests {
             icon::FOLDER_PLUS,
             icon::GEAR,
             icon::MORE,
+            icon::NEEDS_YOU,
             icon::PLUS,
             icon::PROMPT,
             icon::SEARCH,

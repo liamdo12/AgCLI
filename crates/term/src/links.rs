@@ -1,4 +1,5 @@
-//! Finds the URL or file path under a column of a terminal line, for Cmd-click.
+//! Finds the URL or file path under a column of a terminal line, for Cmd-click: an
+//! OSC 8 hyperlink on the cells first, then URLs and existing paths in the text.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,23 @@ use crate::core::TerminalTerm;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkTarget {
     Url(String),
-    Path(PathBuf),
+    /// An existing file or folder, with the `:line[:column]` that followed it (compiler
+    /// and grep output).
+    Path {
+        path: PathBuf,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+}
+
+impl LinkTarget {
+    pub fn path(path: impl Into<PathBuf>) -> Self {
+        Self::Path {
+            path: path.into(),
+            line: None,
+            column: None,
+        }
+    }
 }
 
 /// A link on a line: `start..end` are character indices into the line text.
@@ -65,11 +82,16 @@ pub fn link_at(
         end += 1;
     }
     let mut token: String = chars[start..end].iter().collect();
-    // Drop a trailing ":line[:col]" (compiler output) and sentence punctuation.
+    // Drop a trailing ":line[:col]" (compiler output) and sentence punctuation, keeping
+    // the numbers (the last one stripped is the line).
+    let mut numbers = Vec::new();
     loop {
         let trimmed = token.trim_end_matches(['.', ';', ':', '!', '?']);
         let without_position = match trimmed.rsplit_once(':') {
-            Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => head,
+            Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => {
+                numbers.push(tail.parse::<u32>().ok());
+                head
+            }
             _ => trimmed,
         };
         if without_position.len() == token.len() {
@@ -77,6 +99,9 @@ pub fn link_at(
         }
         token = without_position.to_owned();
     }
+    numbers.reverse();
+    let line = numbers.first().copied().flatten();
+    let column = numbers.get(1).copied().flatten();
     if token.is_empty() {
         return None;
     }
@@ -92,8 +117,46 @@ pub fn link_at(
     exists(&path).then(|| Link {
         start,
         end: start + token.chars().count(),
-        target: LinkTarget::Path(path),
+        target: LinkTarget::Path { path, line, column },
     })
+}
+
+/// The OSC 8 hyperlink on the cell at `col` of a visible row: the columns it covers on
+/// that row (`start..end`) and its target. `file://` URIs become paths.
+pub fn hyperlink_at<T>(
+    term: &alacritty_terminal::Term<T>,
+    viewport_row: usize,
+    col: usize,
+) -> Option<(usize, usize, LinkTarget)> {
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::index::{Column, Line};
+
+    if viewport_row >= term.screen_lines() || col >= term.columns() {
+        return None;
+    }
+    let offset = term.grid().display_offset() as i32;
+    let row = &term.grid()[Line(viewport_row as i32 - offset)];
+    let link = row[Column(col)].hyperlink()?;
+    let same = |c: usize| row[Column(c)].hyperlink().as_ref() == Some(&link);
+    let mut start = col;
+    while start > 0 && same(start - 1) {
+        start -= 1;
+    }
+    let mut end = col + 1;
+    while end < term.columns() && same(end) {
+        end += 1;
+    }
+    Some((start, end, hyperlink_target(link.uri())?))
+}
+
+/// What an OSC 8 URI opens: `file://` as a path, web and mail links as URLs. Other
+/// schemes are ignored, so a program can't make Cmd-click run something unexpected.
+pub fn hyperlink_target(uri: &str) -> Option<LinkTarget> {
+    if uri.starts_with("file://") {
+        return crate::osc::parse_osc7(uri.as_bytes()).map(LinkTarget::path);
+    }
+    let scheme = uri.split_once(':')?.0.to_ascii_lowercase();
+    matches!(scheme.as_str(), "http" | "https" | "mailto").then(|| LinkTarget::Url(uri.to_owned()))
 }
 
 /// The text of a visible row and, for each character, the column it starts in
@@ -147,7 +210,14 @@ mod tests {
         let exists = |p: &Path| p == Path::new("/repo/src/main.rs");
         let line = "error at src/main.rs:12:5: oops";
         let link = link_at(line, 12, Some(Path::new("/repo")), None, &exists).unwrap();
-        assert_eq!(link.target, LinkTarget::Path("/repo/src/main.rs".into()));
+        assert_eq!(
+            link.target,
+            LinkTarget::Path {
+                path: "/repo/src/main.rs".into(),
+                line: Some(12),
+                column: Some(5)
+            }
+        );
         assert_eq!(&line[link.start..link.end], "src/main.rs");
     }
 
@@ -162,8 +232,57 @@ mod tests {
             &exists,
         )
         .unwrap();
-        assert_eq!(link.target, LinkTarget::Path("/Users/me/notes.txt".into()));
+        assert_eq!(link.target, LinkTarget::path("/Users/me/notes.txt"));
         assert!(link_at("open missing.txt", 7, Some(Path::new("/")), None, &exists).is_none());
+    }
+
+    #[test]
+    fn line_without_column() {
+        let exists = |p: &Path| p == Path::new("/a.rs");
+        let link = link_at("/a.rs:7: warning", 2, None, None, &exists).unwrap();
+        assert_eq!(
+            link.target,
+            LinkTarget::Path {
+                path: "/a.rs".into(),
+                line: Some(7),
+                column: None
+            }
+        );
+    }
+
+    #[test]
+    fn osc8_hyperlinks_cover_their_cells() {
+        use crate::core::TermSize;
+        use alacritty_terminal::event::VoidListener;
+        use alacritty_terminal::term::{Config, Term};
+        use alacritty_terminal::vte::ansi::Processor;
+        let size = TermSize::new(30, 2, 8, 16);
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(
+            &mut term,
+            b"see \x1b]8;id=1;https://example.com/x\x07docs\x1b]8;;\x07 now",
+        );
+        let (start, end, target) = hyperlink_at(&term, 0, 5).unwrap();
+        assert_eq!((start, end), (4, 8));
+        assert_eq!(target, LinkTarget::Url("https://example.com/x".into()));
+        assert!(hyperlink_at(&term, 0, 1).is_none());
+        assert!(hyperlink_at(&term, 0, 9).is_none());
+    }
+
+    #[test]
+    fn hyperlink_targets() {
+        assert_eq!(
+            hyperlink_target("file://host/tmp/a%20b"),
+            Some(LinkTarget::path("/tmp/a b"))
+        );
+        assert_eq!(
+            hyperlink_target("mailto:me@x.dev"),
+            Some(LinkTarget::Url("mailto:me@x.dev".into()))
+        );
+        assert_eq!(hyperlink_target("javascript:alert(1)"), None);
+        assert_eq!(hyperlink_target("x-man-page://ls"), None);
+        assert_eq!(hyperlink_target("no-scheme"), None);
     }
 
     #[test]

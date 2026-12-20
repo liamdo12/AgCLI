@@ -252,6 +252,13 @@ fn group_header(
             .flex_none()
             .items_center()
             .gap(px(4.))
+            .when(signals.needs_you, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("group-needs-you-{}", id.0))
+                        .child(icon_el(icon::NEEDS_YOU, theme::status::bell(), 13.)),
+                )
+            })
             .when(signals.bell, |d| {
                 d.child(icon_el(icon::BELL, theme::status::bell(), 13.))
             })
@@ -404,6 +411,7 @@ fn tab_row(
     };
     let meta = match tab.status {
         TabStatus::Error { code } => Some((format!("exit {code}"), theme::status::error_text())),
+        TabStatus::NeedsYou => Some(("needs you".to_owned(), theme::status::bell())),
         _ => None,
     };
     let title: SharedString = display_title(tab).into();
@@ -503,6 +511,7 @@ fn tab_row(
                         }))
                         .child(title),
                 })
+                .when(tab.claude, |row| row.child(claude_badge()))
                 .when_some(meta, |row, (text, colour)| {
                     row.child(
                         div()
@@ -663,8 +672,11 @@ pub(crate) fn status_icon(status: TabStatus) -> AnyElement {
                     ),
             )
             .into_any_element(),
-        TabStatus::Error { .. } => frame()
+        TabStatus::Error { .. } | TabStatus::Failed => frame()
             .child(icon_el(icon::ERROR, theme::status::error(), 14.))
+            .into_any_element(),
+        TabStatus::NeedsYou => frame()
+            .child(icon_el(icon::NEEDS_YOU, theme::status::bell(), 14.))
             .into_any_element(),
         TabStatus::Bell => frame()
             .child(icon_el(icon::BELL, theme::status::bell(), 14.))
@@ -676,6 +688,20 @@ pub(crate) fn status_icon(status: TabStatus) -> AnyElement {
             .child(icon_el(icon::PROMPT, theme::status::idle(), 14.))
             .into_any_element(),
     }
+}
+
+/// Small outlined label on rows whose tab has Claude Code in front.
+pub(crate) fn claude_badge() -> impl IntoElement {
+    div()
+        .debug_selector(|| "claude-badge".to_owned())
+        .flex_none()
+        .px(px(4.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(theme::border::control()))
+        .text_size(px(theme::size::UI_FONT_SMALL))
+        .text_color(rgb(theme::text::muted()))
+        .child("Claude")
 }
 
 pub(crate) fn icon_el(path: &'static str, colour: u32, size: f32) -> impl IntoElement {

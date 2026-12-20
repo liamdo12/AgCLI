@@ -6,6 +6,7 @@ pub mod bench;
 mod box_drawing;
 mod count_badge;
 pub mod diagnostics;
+pub mod editor;
 mod fuzzy;
 mod group_menu;
 mod hover_card;

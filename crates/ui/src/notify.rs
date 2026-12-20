@@ -1,4 +1,6 @@
-//! Notifications for tabs that are not on screen: a bell, or a long command finishing.
+//! Notifications for tabs that are not on screen: a bell, a long command finishing, a
+//! program waiting on the user or done (OSC 7501), or a program's own notification
+//! (OSC 9 / 777).
 //! Each posts a macOS notification (clicking it opens the tab) and bounces the Dock once,
 //! as allowed by Settings › Notifications.
 
@@ -9,7 +11,7 @@ use crate::settings::Settings;
 use crate::store::WindowKey;
 use crate::windows::workspaces;
 
-fn tag(window: WindowKey, tab: TabId) -> String {
+pub(crate) fn tag(window: WindowKey, tab: TabId) -> String {
     format!("bell:{window}:{}", tab.0)
 }
 
@@ -30,6 +32,27 @@ pub enum Event {
         seconds: u64,
         exit_code: Option<i32>,
     },
+    /// OSC 7501 `blocked`, e.g. Claude Code asking for permission.
+    ProgramNeedsYou {
+        app: Option<String>,
+    },
+    /// OSC 7501 `working` → `done`.
+    ProgramDone {
+        app: Option<String>,
+    },
+    /// OSC 9 / OSC 777 from the program, with its own title if it gave one.
+    Program {
+        title: Option<String>,
+    },
+}
+
+/// A readable name for an OSC 7501 `app` value.
+fn app_name(app: Option<&str>) -> Option<&str> {
+    match app {
+        Some("claude-code") => Some("Claude"),
+        Some(other) => Some(other),
+        None => None,
+    }
 }
 
 /// Title of the notification for an event in tab `title`.
@@ -48,6 +71,16 @@ pub fn headline(event: &Event, title: &str) -> String {
         } => {
             format!("Failed in {title} (exit {code}) after {}", duration(*seconds))
         }
+        Event::ProgramNeedsYou { app } => match app_name(app.as_deref()) {
+            Some(app) => format!("{app} needs you in {title}"),
+            None => format!("Needs you in {title}"),
+        },
+        Event::ProgramDone { app } => match app_name(app.as_deref()) {
+            Some(app) => format!("{app} finished in {title}"),
+            None => format!("Finished in {title}"),
+        },
+        Event::Program { title: Some(own) } => format!("{own} · {title}"),
+        Event::Program { title: None } => title.to_owned(),
     }
 }
 
@@ -67,6 +100,10 @@ pub fn notify(window: WindowKey, tab: TabId, event: Event, title: &str, detail: 
     let allowed = match event {
         Event::Bell => n.bell_hidden,
         Event::LongCommandDone { .. } => n.long_command,
+        Event::ProgramNeedsYou { .. } | Event::ProgramDone { .. } => cx
+            .try_global::<Settings>()
+            .is_none_or(|s| s.claude.notify_when_needed),
+        Event::Program { .. } => n.bell_hidden,
     };
     if !allowed {
         return;
@@ -125,6 +162,29 @@ mod tests {
             headline(&failed, "build"),
             "Failed in build (exit 2) after 2 h 1 min"
         );
+        let claude = Some("claude-code".to_owned());
+        assert_eq!(
+            headline(&Event::ProgramNeedsYou { app: claude.clone() }, "api"),
+            "Claude needs you in api"
+        );
+        assert_eq!(
+            headline(&Event::ProgramDone { app: claude }, "api"),
+            "Claude finished in api"
+        );
+        assert_eq!(
+            headline(&Event::ProgramNeedsYou { app: None }, "api"),
+            "Needs you in api"
+        );
+        assert_eq!(
+            headline(
+                &Event::Program {
+                    title: Some("Build".into())
+                },
+                "api"
+            ),
+            "Build · api"
+        );
+        assert_eq!(headline(&Event::Program { title: None }, "api"), "api");
     }
 
     #[test]

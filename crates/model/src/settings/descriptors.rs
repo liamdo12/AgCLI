@@ -470,8 +470,8 @@ pub static DESCRIPTORS: &[SettingDescriptor] = &[
         "claude.notifyWhenNeeded",
         ClaudeCode,
         "Notify when Claude needs you",
-        "A notification when a hidden claude tab waits for you.",
-        "permission waiting",
+        "A notification when a claude tab that isn't on screen waits for you or finishes.",
+        "permission waiting done finished",
         Switch,
     ),
     d(

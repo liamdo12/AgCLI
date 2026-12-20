@@ -340,9 +340,15 @@ fn chip(ws: &Workspace, g: &Group, window: &mut Window, cx: &mut Context<Workspa
                         crate::count_badge::count_badge(format!("strip-group-count-{}", id.0), signals.tabs)
                             .debug_selector(move || format!("strip-group-count-{}", id.0)),
                     )
-                    .when(signals.error || signals.bell, |chip| {
+                    .when(signals.needs_you || signals.error || signals.bell, |chip| {
                         chip.child(icon_el(
-                            if signals.error { icon::ERROR } else { icon::BELL },
+                            if signals.needs_you {
+                                icon::NEEDS_YOU
+                            } else if signals.error {
+                                icon::ERROR
+                            } else {
+                                icon::BELL
+                            },
                             theme::GroupColorToken::CHIP_TEXT,
                             12.,
                         ))
