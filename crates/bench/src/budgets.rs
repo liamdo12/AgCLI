@@ -192,7 +192,10 @@ fn compared(metric: &str) -> bool {
         || metric.ends_with("_maximized")
         || metric.contains("_spans_")
         // Stall percentiles are timer-wakeup noise; the worst-stall budget covers stalls.
-        || metric.contains("stall_ms"))
+        || metric.contains("stall_ms")
+        // Card times depend on where in the refresh the request lands; the frames-late
+        // budget covers the card.
+        || metric.contains("hover_card_ms"))
 }
 
 /// Prints budgets and regressions; returns the number of failures.

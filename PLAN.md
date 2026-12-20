@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 next.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -829,7 +829,7 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - Budget changed: "drawn within one frame" is now measured in frames (0 frames late), not as ≤ 8.4 ms. A request that lands while a frame is being drawn correctly shows in the next frame, which can be up to about 12 ms later. One such sample had failed the millisecond version.
 - **Done when (hand check):** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
 
-#### P5: D3, horizontal tab strip (done 2026-12-20, waiting for the in-app benchmark and a visual check)
+#### P5: D3, horizontal tab strip (done 2026-12-20)
 - [x] `TabStrip` under the title bar when Settings › Tabs & groups › Tab position is Horizontal:
   - for each group, a coloured chip (click: collapse/expand; right-click: the group menu, opened below the chip; collapsed: the red count from D1 plus a bell/error mark), then that group's tabs with a 2 px underline in the group colour;
   - a divider, the ungrouped tabs, then New tab (+) and Search (opens the palette).
@@ -854,6 +854,17 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   - UI: 25 tabs make the strip scroll, with the focused tab in view and at least 76 px wide.
   - UI: dropping a tab on a chip adds it to the group; clicking the chip collapses it and shows the red count.
   - Totals: 221 passing.
+- **Result (`bench/results/2026-12-20-104942.json`, VM at 60% CPU):**
+  - switch scenario: frame p99 1.33 ms, 0.4% dropped, worst stall 14.5 ms.
+  - Every other budget passes, except one hover-scenario stall of 16.4 ms (one sample of 7,226; our longest work span 0.48 ms). Run alone: worst stall 10.7 ms, 1 frame dropped, all cards 0 frames late.
+  - The card's millisecond times left the regression check, because they depend on where in the refresh a request lands; the frames-late budget covers the card.
+- Checked by hand in the real app with computer use:
+  - switching to Horizontal from Settings;
+  - the strip with slot numbers, ✕, New tab and Search;
+  - hover card below a strip tab;
+  - focused tab and panels without a sidebar.
+
+  ⌘D sent by the computer-use tool took focus away from the app. Clicking the title-bar Show beside button works, and ⌘D is covered by the UI tests.
 - **Done when (hand check):** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
 
 #### P6: D4, export/import
