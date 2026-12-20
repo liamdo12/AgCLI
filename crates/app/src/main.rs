@@ -43,9 +43,40 @@ fn main() {
     }
     init_logging();
 
-    gpui_platform::application()
-        .with_assets(Assets)
-        .run(|cx: &mut App| {
+    // Double-clicking a .vttconfig file in Finder: the paths arrive here (possibly before
+    // the first window exists) and are previewed as an import once a window is up.
+    let (opened_tx, mut opened_rx) = futures::channel::mpsc::unbounded::<std::path::PathBuf>();
+    let app = gpui_platform::application().with_assets(Assets);
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            if let Some(path) = url.strip_prefix("file://") {
+                let path = std::path::PathBuf::from(percent_decode(path));
+                if path.extension().is_some_and(|e| e == "vttconfig") {
+                    let _ = opened_tx.unbounded_send(path);
+                }
+            }
+        }
+    });
+    app.run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                use futures::StreamExt;
+                while let Some(path) = opened_rx.next().await {
+                    // Give a just-launched app time to open its window.
+                    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                    cx.update(|cx| {
+                        if let Some(ws) = ui::windows::workspaces(cx).into_iter().next() {
+                            let window = cx.windows().into_iter().find(|w| w.downcast::<ui::workspace::Workspace>().is_some());
+                            if let Some(window) = window {
+                                let _ = window.update(cx, |_, window, cx| {
+                                    window.activate_window();
+                                    ws.update(cx, |ws, cx| ws.preview_import(path.clone(), window, cx));
+                                });
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
             if let Err(error) = load_fonts(cx) {
                 tracing::error!(%error, "failed to load bundled fonts");
             }
@@ -135,6 +166,26 @@ fn main() {
                 tracing::info!(phases = %list.join(", "), "start-up phases");
             }
         });
+}
+
+/// `%20` → space in a file URL path.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `--play <file.vttrec> [--speed max|1]` writes a recording to stdout (used by the replay

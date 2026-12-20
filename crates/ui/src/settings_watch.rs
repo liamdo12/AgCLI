@@ -241,6 +241,41 @@ fn save_now(cx: &mut App) {
     }
 }
 
+/// An import: writes these settings (merged into the file's JSON when it is readable, so
+/// unknown keys survive) and puts them into effect.
+pub fn replace_all(settings: m::Settings, cx: &mut App) -> std::io::Result<()> {
+    let Some(file) = cx.try_global::<SettingsFile>().cloned() else {
+        return Ok(());
+    };
+    let base = if file.writable {
+        file.document.clone()
+    } else {
+        serde_json::json!({})
+    };
+    let document = m::merge_into(&base, &settings);
+    let bytes = m::write_settings(&file.path, &document)?;
+    cx.update_global::<SettingsFile, _>(|f, _| {
+        f.document = document;
+        f.writable = true;
+        f.last_written = Some(bytes);
+    });
+    cx.set_global(SettingsProblem(None));
+    set_in_effect(settings, cx);
+    Ok(())
+}
+
+/// Re-reads settings.json even if it looks unchanged (after undoing an import).
+pub fn reload_from_disk(path: &Path, cx: &mut App) {
+    match m::load_settings(path) {
+        Ok(loaded) => apply_loaded(loaded, cx),
+        Err(problem) => {
+            cx.update_global::<SettingsFile, _>(|f, _| f.writable = false);
+            cx.set_global(SettingsProblem(Some(Problem::broken(&problem))));
+            cx.refresh_windows();
+        }
+    }
+}
+
 /// Settings › Advanced › Reset, and the banner's "Reset" for a broken file: back to the
 /// defaults. A broken file is first copied to `settings.json.broken.bak`.
 pub fn reset_all(cx: &mut App) {

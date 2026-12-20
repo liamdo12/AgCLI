@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 next.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 pushed; P6 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -867,12 +867,39 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
   ⌘D sent by the computer-use tool took focus away from the app. Clicking the title-bar Show beside button works, and ⌘D is covered by the UI tests.
 - **Done when (hand check):** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
 
-#### P6: D4, export/import
-- [ ] `VttConfig` writer/reader, scrubbing, the export dialog (sections with size, file name, native save panel, a note on what's never included)
-- [ ] Import: open from Settings / double-click / drop; header info; Merge/Replace; per-section summary and expandable change list; conflicts; newer-version keys; refusing a newer `formatVersion`
-- [ ] Backup → apply all-or-nothing → "Imported N sections" with Undo, plus "Undo last import" in Advanced; Claude files go through the E6 flow
-- Tests: round-trip identity; merge vs replace; conflicts; unknown keys skipped; newer version refused; secrets never exported (fixtures with fake tokens); malformed/hostile files change nothing; undo exact
-- **Done when:** exporting, resetting all settings and importing gives back the same settings, shortcuts, themes and presets, and undo restores the state from before the import.
+#### P6: D4, export/import (done 2026-12-20, waiting for the in-app benchmark)
+- [x] `model::vttconfig` (pure, the format of §11.5):
+  - `export` covers the chosen sections, writes home paths as `~/…`, and scrubs secrets by key name (token/secret/password/apiKey/auth/credential/bearer/cookie…) and by value (`sk-`, `ghp_`, `xox`, `AKIA`, `AIza`, JWTs, PEM blocks, long high-entropy strings).
+  - `parse` validates everything before the preview:
+    - JSON, format, `formatVersion` (newer is refused with the planned message), and size ≤ 5 MB;
+    - each section against the real types and ranges;
+    - theme names can't contain paths.
+  - `plan` lists per-section changes as "label: old → new" (labels from the descriptor table), with conflicts and newer-version keys.
+  - `apply` builds the new state in memory (Merge / Replace) and fails without changing anything.
+- [x] Export panel:
+  - sections with description and size ("Nothing to export" when empty, e.g. Claude Code files until P11);
+  - Settings, Shortcuts, Themes, Presets and Claude panel on by default; Claude files and Layout off;
+  - optional machine label (empty by default);
+  - the "never included" note;
+  - a native save panel with `vtt-settings-<date>.vttconfig`;
+  - a toast that says how many values were left out as possible secrets.
+- [x] Import:
+  - opened from Settings › Advanced › Import…, by dropping a `.vttconfig` on any window, or by double-clicking it in Finder (`CFBundleDocumentTypes` + an exported UTI in Info.plist; `on_open_urls` previews it in the front window);
+  - header: file, date, app version, machine; "Choose another file";
+  - Merge / Replace;
+  - one row per section with a checkbox and summary ("5 changes", "+2 new", "Already the same", disabled when there's nothing to change), expandable into every change, plus conflict lines and newer-version keys;
+  - a broken or hostile file shows its error and changes nothing.
+- [x] Backup first (`import-backups/<time>/` with a manifest of which files existed), then write keymap → themes → settings, with a rollback from the backup on any write error. The toast says "Imported N sections from <file>", and Advanced offers "Undo last import", which restores those exact bytes, deletes files the import created and removes themes it added.
+- [x] Layout imports open in a new window with fresh ids (`Session::with_new_ids`); nothing existing is closed.
+- [x] Claude Code files: the section exists, but AgCLI manages no files in `~/.claude` until P11, so it shows "Nothing to export". P11 routes its imports through the preview/backup/undo flow of B4.
+- Tests: 12 new.
+  - Model: round trip identical; merge keeps other values and replace resets the section; conflicts (shortcut taken, preset renamed "(imported)"); unknown keys skipped and listed; newer format, broken, out-of-range, path-escaping and oversized files refused; secrets never exported; summaries; new session ids.
+  - UI: export → reset → import (Replace) gives back the same settings, presets, shortcut and theme; Undo restores the clean files byte for byte; a broken file shows its error with no preview and no change.
+  - Backup/restore removes created files and themes; civil dates.
+  - Totals: 233 passing.
+- Fixed on the way: backup and restore use the settings file's real path, not `<data>/settings.json`. They differed in tests and would differ with a custom settings path.
+- Headless benchmarks: every enforced budget passes. The pending 1M-line reflow (alacritty's code, replaced in P8) ranged 0.26–0.46 s across runs with the VM busy.
+- **Done when (hand check):** exporting, resetting all settings and importing gives back the same settings, shortcuts, themes and presets, and undo restores the state from before the import.
 
 #### P7: B1, Claude detection and terminal-level support
 - [ ] First: a PTY capture of real `claude` (temp `CLAUDE_CONFIG_DIR`) to record which 7501 states, DECRQM and kitty queries it sends; written into this plan

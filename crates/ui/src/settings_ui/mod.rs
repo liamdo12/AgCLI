@@ -5,6 +5,7 @@
 mod controls;
 mod editors;
 mod pages;
+mod transfer;
 
 use std::time::Duration;
 
@@ -67,6 +68,10 @@ pub struct SettingsScreen {
     pub(crate) recording: Option<(String, Option<String>)>,
     pub(crate) record_message: Option<String>,
     recorder: Option<Subscription>,
+    /// The open Export or Import panel (Settings › Advanced).
+    pub(crate) transfer: Option<transfer::Transfer>,
+    /// The window this screen is in (its tabs can be exported as the layout).
+    pub(crate) workspace: Option<gpui::WeakEntity<crate::workspace::Workspace>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,6 +117,8 @@ impl SettingsScreen {
             recording: None,
             record_message: None,
             recorder: None,
+            transfer: None,
+            workspace: None,
             _subscriptions: subscriptions,
         }
     }
@@ -278,9 +285,16 @@ impl SettingsScreen {
             },
             Err(SaveBlocked::FileNotWritable) => "Not saved: fix settings.json or reset it first".into(),
         };
+        self.show_toast(message, cx);
+    }
+
+    /// Shows a short confirmation at the bottom right (longer messages stay longer).
+    pub(crate) fn show_toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let message = message.into();
+        let seconds = if message.len() > 60 { 5 } else { 2 };
         self.toast = Some(message);
         self.toast_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            cx.background_executor().timer(Duration::from_secs(seconds)).await;
             let _ = this.update(cx, |screen, cx| {
                 screen.toast = None;
                 cx.notify();

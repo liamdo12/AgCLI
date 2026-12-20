@@ -9,6 +9,7 @@ pub mod diagnostics;
 mod fuzzy;
 mod group_menu;
 mod hover_card;
+pub mod import_export;
 pub mod keymap;
 mod macos;
 pub mod menus;

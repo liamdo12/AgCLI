@@ -475,6 +475,8 @@ impl Workspace {
             Some((screen, _)) => screen.clone(),
             None => {
                 let screen = cx.new(crate::settings_ui::SettingsScreen::new);
+                let me = cx.entity().downgrade();
+                screen.update(cx, |s, _| s.workspace = Some(me));
                 let sub = cx.subscribe_in(&screen, window, |ws, _, event, window, cx| match event {
                     crate::settings_ui::SettingsEvent::Close => ws.close_settings(window, cx),
                 });
@@ -484,6 +486,15 @@ impl Workspace {
         };
         screen.update(cx, |s, cx| s.focus_search(window, cx));
         cx.notify();
+    }
+
+    /// A `.vttconfig` file was dropped on the window or opened from Finder: show what
+    /// importing it would change.
+    pub fn preview_import(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        if let Some((screen, _)) = &self.settings_screen {
+            screen.update(cx, |s, cx| s.open_import(path, cx));
+        }
     }
 
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -882,6 +893,15 @@ impl Render for Workspace {
             .children(crate::palette::render(self, cx))
             .children(crate::hover_card::render(self, window, cx))
             .capture_key_down(cx.listener(|ws, _, _, cx| ws.dismiss_hover(cx)))
+            .on_drop(cx.listener(|ws, paths: &gpui::ExternalPaths, window, cx| {
+                if let Some(path) = paths
+                    .paths()
+                    .iter()
+                    .find(|p| p.extension().is_some_and(|e| e == "vttconfig"))
+                {
+                    ws.preview_import(path.clone(), window, cx);
+                }
+            }))
             .capture_any_mouse_down(cx.listener(|ws, _, _, cx| ws.dismiss_hover(cx)))
             .when(Self::diagnostics_shown(cx), |root| {
                 let lines = self.diagnostic_lines(cx);

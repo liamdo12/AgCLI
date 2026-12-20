@@ -124,6 +124,10 @@ Everything lives in `~/Library/Application Support/VerticalTabTerminal/`:
   The names are `bg.app`, `bg.chrome`, `bg.sidebar`, `bg.input`, `bg.popover`,
   `selection.*`, `border.*`, `text.primary|secondary|muted|faint`, `status.*`, `accent`,
   `terminal.foreground|background|cursor|selection` and `terminal.ansi.0`–`15`.
+- `.vttconfig` files: Settings › Advanced › "Back up and move settings".
+  - **Export** writes the sections you pick (settings, shortcuts, themes, presets, Claude panel settings, and optionally the window's tabs) to one JSON file. Home paths are written as `~/…`, and anything that looks like a key or token is left out.
+  - **Import** comes from the same card, by dropping a file on the window, or by double-clicking it in Finder (bundled app). It validates the whole file first, then shows every change (Merge or Replace, conflicts, keys from newer versions) before anything changes.
+  - `import-backups/` keeps a copy of your files from before each import; "Undo last import" restores them exactly.
 - `update-check.json`: when "Check for updates automatically" is on, AgCLI asks GitHub for
   the latest release at most once a day. The request goes to api.github.com through
   macOS's `curl` and sends nothing about you. A newer release shows a link in the status

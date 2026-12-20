@@ -21,7 +21,7 @@ enum Item {
     Presets,
     Shortcuts,
     SettingsFile,
-    Note(&'static str),
+    Transfer,
 }
 
 fn cards(section: Section) -> Vec<(&'static str, Vec<Item>)> {
@@ -107,12 +107,7 @@ fn cards(section: Section) -> Vec<(&'static str, Vec<Item>)> {
             ],
         )],
         Section::Advanced => vec![
-            (
-                "Back up and move settings",
-                vec![Note(
-                    "Export and Import of your settings arrive in an upcoming update.",
-                )],
-            ),
+            ("Back up and move settings", vec![Transfer]),
             (
                 "Scrollback",
                 vec![Setting("advanced.scrollback"), Setting("advanced.memoryCapMb")],
@@ -168,7 +163,7 @@ pub fn page(
                         "settings.json in the data folder.",
                         editors::settings_file(cx),
                     ),
-                    Item::Note(text) => note(text),
+                    Item::Transfer => super::transfer::render(state, cx),
                 })
                 .collect();
             card(title, rows)
@@ -448,15 +443,6 @@ fn preview(settings: &Settings) -> AnyElement {
             p.term_ansi[1],
         )]))
         .child(line(vec![span("$ ", p.term_ansi[2])]).child(cursor))
-        .into_any_element()
-}
-
-fn note(text: &'static str) -> AnyElement {
-    div()
-        .px(px(16.))
-        .py(px(12.))
-        .text_color(rgb(theme::text::muted()))
-        .child(text)
         .into_any_element()
 }
 

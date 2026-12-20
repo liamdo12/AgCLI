@@ -1142,3 +1142,121 @@ fn strip_chips_collapse_groups_and_take_dropped_tabs(cx: &mut TestAppContext) {
         .is_some()
     );
 }
+
+fn screen_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<crate::settings_ui::SettingsScreen> {
+    ws.read_with(cx, |ws, _| ws.settings_screen.as_ref().map(|(s, _)| s.clone()))
+        .expect("settings open")
+}
+
+#[gpui::test]
+fn export_reset_import_gives_the_same_settings_and_undo_restores(cx: &mut TestAppContext) {
+    let (_h, ws, cx, dir) = open_with_settings(cx);
+    let data = crate::store::data_dir();
+    // Some state worth moving: a setting, a preset, a shortcut and a theme.
+    cx.update(|_, cx| {
+        let _ = crate::settings_watch::update(cx, |s| {
+            s.appearance.font_size = 16.0;
+            s.tabs.group_presets.push(model::settings::GroupPreset {
+                name: "API".into(),
+                color: model::GroupColor::Green,
+                folder: None,
+            });
+        });
+    });
+    std::fs::create_dir_all(data.join("themes")).unwrap();
+    std::fs::write(
+        data.join("themes/Nord.json"),
+        r##"{"base":"dark","colors":{"accent":"#88C0D0"}}"##,
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("keymap.json"),
+        r#"[{"bindings":{"cmd-y":"workspace::NewTab"}}]"#,
+    )
+    .unwrap();
+    cx.run_until_parked();
+    let original = settings_now(cx);
+
+    let file = dir.path().join("backup.vttconfig");
+    let snapshot = cx.update(|_, cx| crate::import_export::snapshot(cx, None));
+    let removed =
+        crate::import_export::export_to(&file, &snapshot, &model::vttconfig::SectionId::ALL, "").unwrap();
+    assert!(removed.is_empty());
+
+    // A "clean install": defaults, no shortcuts, no themes.
+    cx.update(|_, cx| crate::settings_watch::reset_all(cx));
+    std::fs::remove_file(data.join("keymap.json")).unwrap();
+    std::fs::remove_dir_all(data.join("themes")).unwrap();
+    cx.run_until_parked();
+    let clean_settings = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+    assert_eq!(settings_now(cx).appearance.font_size, 13.0);
+
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    let screen = screen_of(&ws, cx);
+    screen.update(cx, |s, cx| s.open_import(file.clone(), cx));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("import-panel").is_some(),
+        "the preview is shown before anything changes"
+    );
+    click(cx, "import-expand-settings");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("import-changes-settings").is_some(),
+        "each change is listed"
+    );
+    click(cx, "import-mode-Replace");
+    cx.run_until_parked();
+    click(cx, "import-apply");
+    cx.run_until_parked();
+
+    let after = settings_now(cx);
+    assert_eq!(after, original, "the same settings and presets come back");
+    assert!(
+        std::fs::read_to_string(data.join("keymap.json"))
+            .unwrap()
+            .contains("cmd-y")
+    );
+    assert_eq!(crate::appearance::custom_themes(&data), vec!["Nord".to_owned()]);
+
+    // Undo puts the clean state back exactly.
+    screen.update(cx, |s, cx| s.undo_import(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+        clean_settings
+    );
+    assert!(!data.join("keymap.json").exists());
+    assert!(crate::appearance::custom_themes(&data).is_empty());
+    assert_eq!(settings_now(cx).appearance.font_size, 13.0);
+}
+
+#[gpui::test]
+fn a_broken_file_changes_nothing(cx: &mut TestAppContext) {
+    let (_h, ws, cx, dir) = open_with_settings(cx);
+    let before = std::fs::read_to_string(dir.path().join("settings.json")).unwrap_or_default();
+    let file = dir.path().join("bad.vttconfig");
+    std::fs::write(
+        &file,
+        r#"{"format":"vttconfig","formatVersion":1,"sections":{"settings":{"appearance":{"fontSize":500}}}}"#,
+    )
+    .unwrap();
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    let screen = screen_of(&ws, cx);
+    screen.update(cx, |s, cx| s.open_import(file.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("import-error").is_some());
+    assert!(
+        cx.debug_bounds("import-panel").is_none(),
+        "no preview for a bad file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("settings.json")).unwrap_or_default(),
+        before
+    );
+}

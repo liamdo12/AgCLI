@@ -174,6 +174,35 @@ impl Session {
         }
     }
 
+    /// The same session with fresh tab and group ids (for a session read from a file,
+    /// whose ids may clash with tabs that already exist). Running state is cleared.
+    pub fn with_new_ids(&self, ids: &mut IdGen) -> Session {
+        use std::collections::HashMap;
+        let tab_map: HashMap<TabId, TabId> = self.tabs.iter().map(|t| (t.id, ids.tab())).collect();
+        let group_map: HashMap<GroupId, GroupId> = self.groups.iter().map(|g| (g.id, ids.group())).collect();
+        let mut out = self.clone();
+        for g in &mut out.groups {
+            g.id = group_map[&g.id];
+        }
+        for t in &mut out.tabs {
+            t.id = tab_map[&t.id];
+            t.group = t.group.and_then(|g| group_map.get(&g).copied());
+            t.status = TabStatus::Idle;
+            t.status_under_bell = TabStatus::Idle;
+        }
+        out.layout.shown = out
+            .layout
+            .shown
+            .iter()
+            .filter_map(|t| tab_map.get(t).copied())
+            .collect();
+        out.layout.focused = tab_map
+            .get(&self.layout.focused)
+            .copied()
+            .unwrap_or(out.tabs[0].id);
+        out
+    }
+
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.id == id)
     }
@@ -299,5 +328,24 @@ impl Session {
     pub(crate) fn remove_empty_groups(&mut self) {
         let tabs = &self.tabs;
         self.groups.retain(|g| tabs.iter().any(|t| t.group == Some(g.id)));
+    }
+}
+
+#[cfg(test)]
+mod new_id_tests {
+    use super::*;
+
+    #[test]
+    fn new_ids_keep_the_shape() {
+        let mut ids = IdGen::default();
+        let mut s = Session::new(&mut ids, "/a".into());
+        s.apply(crate::Command::NewGroupWithTab { cwd: "/b".into() }, &mut ids)
+            .unwrap();
+        let mut other = IdGen::after(1000);
+        let fresh = s.with_new_ids(&mut other);
+        assert_eq!(fresh.check(), Ok(()));
+        assert!(fresh.tabs.iter().all(|t| t.id.0 > 1000));
+        assert_eq!(fresh.tabs.len(), s.tabs.len());
+        assert!(fresh.tabs.iter().any(|t| t.group == Some(fresh.groups[0].id)));
     }
 }

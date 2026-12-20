@@ -16,6 +16,7 @@ mod layout;
 mod persist;
 mod session;
 pub mod settings;
+pub mod vttconfig;
 mod window;
 
 pub use command::{Command, Effect, ModelError};
