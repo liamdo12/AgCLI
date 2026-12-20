@@ -1,6 +1,6 @@
 # Vertical Tab Terminal — Plan
 
-Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 next.** Plan approved 2026-12-11.
+Status: M0–M7 done. **§11 (Settings + Claude Code + Tab bar + Performance) planned 2026-12-14, approved 2026-12-14; P0 pushed; P1 pushed; P2 pushed; P3 pushed; P4 pushed; P5 done, waiting for the in-app benchmark and your OK to push.** Plan approved 2026-12-11.
 Research date: 2026-12-11. All APIs below were checked against real sources:
 GPUI at tag `v0.3.0`, Zed `main` @ `1e20d4d9` (`crates/terminal`,
 `crates/terminal_view`), and the `alacritty_terminal` 0.26.0 crate source.
@@ -829,13 +829,32 @@ Suite (`cargo xbench`, plus `AgCLI --bench all` for the in-app part):
 - Budget changed: "drawn within one frame" is now measured in frames (0 frames late), not as ≤ 8.4 ms. A request that lands while a frame is being drawn correctly shows in the next frame, which can be up to about 12 ms later. One such sample had failed the millisecond version.
 - **Done when (hand check):** hovering tabs in the sidebar and rail behaves like Chrome's hover cards, and the bench shows no dropped frames while cards open.
 
-#### P5: D3, horizontal tab strip
-- [ ] `TabStrip` under the title bar: group chips (collapse, red count, attention mark), underlines, divider, ungrouped tabs, +, search
-- [ ] Shrink 200 → 76 px, then scroll with arrows and wheel, keeping the focused tab in view
-- [ ] Drag and drop (reorder, into/out of groups, onto a chip, reorder groups); right-click chip → group menu; hover cards below tabs
-- [ ] Live switching, keeping sidebar collapsed state; collapse button hidden in horizontal mode
-- Tests: width/overflow math (model); drag cases reuse `TabDrop`; headless switch during output keeps the session identical
-- **Done when:** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
+#### P5: D3, horizontal tab strip (done 2026-12-20, waiting for the in-app benchmark and a visual check)
+- [x] `TabStrip` under the title bar when Settings › Tabs & groups › Tab position is Horizontal:
+  - for each group, a coloured chip (click: collapse/expand; right-click: the group menu, opened below the chip; collapsed: the red count from D1 plus a bell/error mark), then that group's tabs with a 2 px underline in the group colour;
+  - a divider, the ungrouped tabs, then New tab (+) and Search (opens the palette).
+- [x] Tabs:
+  - status dot (follows "status icons"), title with ellipsis, slot number when more than one tab is on screen;
+  - ✕ shown on hover and always on the focused tab (asks first if a program runs);
+  - the focused tab's background is the terminal background, so it joins the panel below;
+  - ⌘-click shows beside; right-click opens the tab menu.
+- [x] Sizing: tabs share the width between 200 and 76 px (`tab_width`, unit-tested). Past that the strip scrolls with ‹ › arrows and the mouse wheel (vertical wheel → sideways), and the focused tab is scrolled into view when it changes.
+- [x] Drag and drop in the strip:
+  - reorder tabs (left/right half picks before/after);
+  - drop a tab on a chip to add it to that group;
+  - reorder groups by dragging chips;
+  - drop at the end to make a tab ungrouped.
+- [x] Hover cards open below strip tabs (`Anchor::Below`, flipped above near the bottom edge).
+- [x] Live switching: the workspace just draws the strip instead of the sidebar, so tabs, groups, order, focus and the on-screen layout are untouched. The sidebar's collapsed/expanded state is kept and comes back on switching back. The sidebar button is hidden and ⌘B does nothing in horizontal mode. ⌘1–9, ⌥1–9, the palette and every tab command work the same in both layouts.
+- [x] Benchmark scenario `switch`: four streaming panels while the tab bar flips layout every 500 ms. Budgets: frame p99 ≤ 8 ms, < 1% dropped, no stall > 16 ms.
+- [x] The Settings notes for the hover settings (P4) and tab position (now "switches at once") were updated.
+- Tests: 5 new.
+  - Width math: full width, shared, just above the minimum, scrolls past it.
+  - UI: switching keeps every tab, the focus and the layout, hides the sidebar and its button, and restores the rail.
+  - UI: 25 tabs make the strip scroll, with the focused tab in view and at least 76 px wide.
+  - UI: dropping a tab on a chip adds it to the group; clicking the chip collapses it and shows the red count.
+  - Totals: 221 passing.
+- **Done when (hand check):** with 20+ tabs the strip shrinks, then scrolls, and switching modes during heavy output keeps everything and passes the bench.
 
 #### P6: D4, export/import
 - [ ] `VttConfig` writer/reader, scrubbing, the export dialog (sections with size, file name, native save panel, a note on what's never included)

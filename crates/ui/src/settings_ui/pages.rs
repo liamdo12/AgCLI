@@ -131,12 +131,7 @@ fn cards(section: Section) -> Vec<(&'static str, Vec<Item>)> {
 /// A note shown with settings whose effect arrives in a later milestone.
 fn pending_note(path: &str) -> Option<&'static str> {
     match path {
-        "tabs.position" => {
-            Some("Horizontal tabs arrive in an upcoming update; your choice is saved until then.")
-        }
-        "tabs.hoverPreview" | "tabs.previewShowsOutput" | "tabs.previewDelay" => {
-            Some("Tab hover previews arrive in the next update.")
-        }
+        "tabs.position" => Some("Switches at once; tabs, groups and the layout stay as they are."),
         "advanced.memoryCapMb" => Some("Enforced once compressed scrollback arrives."),
         "advanced.scrollback" => Some("Applies to every open tab at once."),
         "advanced.term" | "advanced.shellIntegration" | "general.shell" | "general.loginShell" => {

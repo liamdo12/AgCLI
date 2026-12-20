@@ -27,6 +27,9 @@ pub enum Scenario {
     Replay(PathBuf),
     /// Four panels streaming while a tab hover card opens and closes every 200 ms.
     Hover,
+    /// Four panels streaming while the tab bar switches between vertical and horizontal
+    /// every 500 ms.
+    Switch,
 }
 
 impl Scenario {
@@ -36,6 +39,7 @@ impl Scenario {
             "latency" => Some(Self::Latency),
             "idle" => Some(Self::Idle),
             "hover" => Some(Self::Hover),
+            "switch" => Some(Self::Switch),
             "replay" => replay.map(Self::Replay),
             _ => None,
         }
@@ -48,6 +52,7 @@ impl Scenario {
             Self::Idle => "idle",
             Self::Replay(_) => "replay",
             Self::Hover => "hover",
+            Self::Switch => "switch",
         }
     }
 }
@@ -82,7 +87,7 @@ fn shell_script(options: &BenchOptions) -> String {
     match options.scenario {
         Scenario::Idle => "exec sleep 100000".to_owned(),
         Scenario::Replay(_) => replay,
-        Scenario::Stream4 | Scenario::Latency | Scenario::Hover => format!(
+        Scenario::Stream4 | Scenario::Latency | Scenario::Hover | Scenario::Switch => format!(
             "case \"$PWD\" in \
                */w1) {};; */w2) {};; */w3) {};; */w4) {};; \
                */typing) exec cat;; \
@@ -205,6 +210,20 @@ pub fn run(options: BenchOptions, cx: &mut App) {
                     window.dispatch_keystroke(key, cx);
                 });
                 cx.background_executor().timer(KEY_INTERVAL).await;
+            } else if options.scenario == Scenario::Switch {
+                cx.update(|cx| {
+                    let _ = crate::settings_watch::update(cx, |s| {
+                        s.tabs.position = match s.tabs.position {
+                            model::settings::TabPosition::Vertical => {
+                                model::settings::TabPosition::Horizontal
+                            }
+                            model::settings::TabPosition::Horizontal => {
+                                model::settings::TabPosition::Vertical
+                            }
+                        };
+                    });
+                });
+                cx.background_executor().timer(Duration::from_millis(500)).await;
             } else if options.scenario == Scenario::Hover {
                 let tab = handle.update(cx, |ws, _, _| ws.session().tabs[1].id).ok();
                 if let Some(tab) = tab {

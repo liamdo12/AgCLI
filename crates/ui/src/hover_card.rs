@@ -27,7 +27,6 @@ pub enum Anchor {
     /// Sidebar row or rail tile: card to the right of `right_edge`, top near `y`.
     Beside { right_edge: f32, y: f32 },
     /// Horizontal tab strip: card below `bottom`, left near `x`.
-    #[allow(dead_code)] // built by the horizontal strip, which is the next milestone
     Below { x: f32, bottom: f32 },
 }
 

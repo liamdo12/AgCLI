@@ -12,6 +12,8 @@ pub struct TitleBarState {
     pub shown: usize,
     /// Most tabs on screen (Settings).
     pub max: usize,
+    /// Hidden with horizontal tabs, where there is no sidebar.
+    pub sidebar_toggle: bool,
     pub can_show_beside: bool,
 }
 
@@ -60,12 +62,16 @@ pub fn title_bar(state: TitleBarState) -> impl IntoElement {
                 window.titlebar_double_click();
             }
         })
-        .child(
-            button("toggle-sidebar", true)
-                .tooltip(|window: &mut Window, cx: &mut App| Tooltip::text("Toggle sidebar (⌘B)", window, cx))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
-                .child(icon_el(icon::SIDEBAR, theme::text::secondary(), 15.)),
-        )
+        .when(state.sidebar_toggle, |bar| {
+            bar.child(
+                button("toggle-sidebar", true)
+                    .tooltip(|window: &mut Window, cx: &mut App| {
+                        Tooltip::text("Toggle sidebar (⌘B)", window, cx)
+                    })
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
+                    .child(icon_el(icon::SIDEBAR, theme::text::secondary(), 15.)),
+            )
+        })
         .child(
             div()
                 .flex_1()

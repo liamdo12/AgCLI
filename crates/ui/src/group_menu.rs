@@ -23,6 +23,26 @@ pub(crate) struct GroupMenu {
 pub(crate) fn render(
     workspace: &Workspace,
     group: GroupId,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    render_at(workspace, group, false, window, cx)
+}
+
+/// The same menu, opened below a group chip in the horizontal tab strip.
+pub(crate) fn render_below(
+    workspace: &Workspace,
+    group: GroupId,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    render_at(workspace, group, true, window, cx)
+}
+
+fn render_at(
+    workspace: &Workspace,
+    group: GroupId,
+    below: bool,
     _window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -215,11 +235,21 @@ pub(crate) fn render(
             .on_click(cx.listener(move |ws, _, window, cx| ws.close_group(group, window, cx))),
         );
 
-    div().absolute().top_0().right_0().child(
+    let holder = if below {
+        div().absolute().bottom_0().left_0()
+    } else {
+        div().absolute().top_0().right_0()
+    };
+    let offset = if below {
+        point(px(0.), px(4.))
+    } else {
+        point(px(8.), px(0.))
+    };
+    holder.child(
         deferred(
             anchored()
                 .anchor(Anchor::TopLeft)
-                .offset(point(px(8.), px(0.)))
+                .offset(offset)
                 .snap_to_window_with_margin(px(8.))
                 .child(panel),
         )

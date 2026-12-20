@@ -123,6 +123,21 @@ pub const BUDGETS: &[Budget] = &[
     ),
     max("app_idle_fps", 0.2, "idle: no frames drawn"),
     max(
+        "app_switch_frame_work_ms_p99",
+        8.0,
+        "frame p99 ≤ 8 ms while switching tab bar layouts",
+    ),
+    max(
+        "app_switch_dropped_ratio",
+        0.01,
+        "switching tab bar layouts drops < 1% of frames",
+    ),
+    max(
+        "app_switch_stall_ms_max",
+        16.0,
+        "no main-thread stall > 16 ms while switching layouts",
+    ),
+    max(
         "app_hover_frame_work_ms_p99",
         8.0,
         "frame p99 ≤ 8 ms while hover cards open and close",

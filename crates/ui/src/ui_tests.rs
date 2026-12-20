@@ -1030,3 +1030,115 @@ fn hover_cards_can_be_turned_off(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!card_open(cx));
 }
+
+fn set_horizontal(cx: &mut VisualTestContext, on: bool) {
+    cx.update(|_, cx| {
+        let position = if on {
+            model::settings::TabPosition::Horizontal
+        } else {
+            model::settings::TabPosition::Vertical
+        };
+        let _ = crate::settings_watch::update(cx, |s| s.tabs.position = position);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn switching_to_horizontal_tabs_keeps_everything(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-t cmd-d cmd-b");
+    cx.run_until_parked();
+    let before = session(&ws, cx);
+    assert!(ws.read_with(cx, |ws, _| ws.rail), "the rail is showing");
+
+    set_horizontal(cx, true);
+    assert!(cx.debug_bounds("tab-strip").is_some());
+    assert!(
+        cx.debug_bounds("rail").is_none() && cx.debug_bounds("tab-list").is_none(),
+        "no sidebar"
+    );
+    assert!(cx.debug_bounds("toggle-sidebar").is_none(), "no sidebar button");
+    for t in &before.tabs {
+        assert!(
+            cx.debug_bounds(Box::leak(format!("strip-tab-{}", t.id.0).into_boxed_str()))
+                .is_some()
+        );
+    }
+    assert_eq!(
+        session(&ws, cx),
+        before,
+        "tabs, order, focus and layout are unchanged"
+    );
+    cx.simulate_keystrokes("cmd-b");
+    cx.run_until_parked();
+
+    set_horizontal(cx, false);
+    assert!(cx.debug_bounds("tab-strip").is_none());
+    assert!(ws.read_with(cx, |ws, _| ws.rail), "the rail comes back as it was");
+}
+
+#[gpui::test]
+fn the_strip_scrolls_and_keeps_the_focused_tab_visible(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    set_horizontal(cx, true);
+    for _ in 0..24 {
+        cx.simulate_keystrokes("cmd-t");
+    }
+    cx.run_until_parked();
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("strip-right").is_some() || cx.debug_bounds("strip-left").is_some(),
+        "arrows appear"
+    );
+    let focused = session(&ws, cx).layout.focused;
+    let tab = cx
+        .debug_bounds(Box::leak(format!("strip-tab-{}", focused.0).into_boxed_str()))
+        .unwrap();
+    let strip = cx.debug_bounds("tab-strip").unwrap();
+    assert!(
+        tab.left() >= strip.left() && tab.right() <= strip.right(),
+        "the newest (focused) tab is scrolled into view: {tab:?} in {strip:?}"
+    );
+    assert!(
+        f32::from(tab.size.width) >= crate::tab_strip::MIN_TAB - 0.5,
+        "tabs never get narrower than the minimum"
+    );
+}
+
+#[gpui::test]
+fn strip_chips_collapse_groups_and_take_dropped_tabs(cx: &mut TestAppContext) {
+    let (_h, ws, cx, _dir) = open_with_settings(cx);
+    cx.simulate_keystrokes("cmd-t cmd-t");
+    cx.run_until_parked();
+    let ids = tab_ids(&ws, cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.apply(
+            Command::NewGroup {
+                tabs: vec![ids[0]],
+                cwd: "/tmp".into(),
+            },
+            window,
+            cx,
+        )
+    });
+    ws.update_in(cx, |ws, window, cx| ws.close_group_menu(window, cx));
+    set_horizontal(cx, true);
+    let group = session(&ws, cx).groups[0].id;
+
+    // Drag an ungrouped tab onto the chip: it joins the group.
+    let from = center_of(cx, format!("strip-tab-{}", ids[2].0));
+    let to = center_of(cx, format!("strip-group-{}", group.0));
+    drag(cx, from, to);
+    assert_eq!(session(&ws, cx).tab(ids[2]).unwrap().group, Some(group));
+
+    // Clicking the chip collapses the group and shows the red count.
+    click(cx, &format!("strip-group-{}", group.0));
+    cx.run_until_parked();
+    assert!(session(&ws, cx).group(group).unwrap().collapsed);
+    assert!(
+        cx.debug_bounds(Box::leak(
+            format!("strip-group-count-{}", group.0).into_boxed_str()
+        ))
+        .is_some()
+    );
+}

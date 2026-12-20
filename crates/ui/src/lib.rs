@@ -23,6 +23,7 @@ mod status_bar;
 pub mod store;
 mod tab_area;
 mod tab_menu;
+mod tab_strip;
 mod terminal_element;
 pub mod terminal_session;
 pub mod terminal_view;

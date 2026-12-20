@@ -152,6 +152,7 @@ fn run_app(fx: &fixtures::Fixtures, seconds: u64, out: &mut Metrics) -> usize {
             ],
         ),
         ("hover", vec!["--bench".into(), "hover".into()]),
+        ("switch", vec!["--bench".into(), "switch".into()]),
         ("idle", vec!["--bench".into(), "idle".into()]),
     ];
     let mut skipped = 0;

@@ -94,6 +94,10 @@ pub struct Workspace {
     hovered_tab: Option<TabId>,
     hover_timer: Option<gpui::Task<()>>,
     pub(crate) hover_lines: (TabId, Vec<term::preview::PreviewLine>),
+    /// Horizontal tab strip: its scroll position and the focused tab's item index (so the
+    /// focused tab is scrolled into view only when it changes).
+    pub(crate) strip_scroll: gpui::ScrollHandle,
+    pub(crate) strip_focused_index: std::cell::Cell<Option<usize>>,
 }
 
 impl Workspace {
@@ -138,6 +142,8 @@ impl Workspace {
             hovered_tab: None,
             hover_timer: None,
             hover_lines: (TabId(0), Vec::new()),
+            strip_scroll: gpui::ScrollHandle::new(),
+            strip_focused_index: std::cell::Cell::new(None),
             _settings_observers: vec![
                 cx.observe_global::<Settings>(|ws, cx| {
                     ws.sync_max_shown(cx);
@@ -576,6 +582,10 @@ impl Workspace {
     }
 
     pub(crate) fn toggle_rail(&mut self, cx: &mut Context<Self>) {
+        // There is no sidebar with horizontal tabs; its state is kept for switching back.
+        if horizontal_tabs(cx) {
+            return;
+        }
         self.rail = !self.rail;
         self.rail_toggles += 1;
         cx.notify();
@@ -759,6 +769,7 @@ pub fn display_path(path: &Path) -> String {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = crate::diagnostics::span("workspace_render");
+        let horizontal = horizontal_tabs(cx);
         div()
             .size_full()
             .relative()
@@ -843,13 +854,17 @@ impl Render for Workspace {
                 shown: self.session.layout.shown.len(),
                 max: self.session.max_shown,
                 can_show_beside: self.session.can_show_beside(),
+                sidebar_toggle: !horizontal,
             }))
+            .when(horizontal, |root| {
+                root.child(crate::tab_strip::render(self, window, cx))
+            })
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_side_panel(window, cx))
+                    .when(!horizontal, |row| row.child(self.render_side_panel(window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -873,6 +888,12 @@ impl Render for Workspace {
                 root.child(crate::diagnostics::overlay(&lines))
             })
     }
+}
+
+/// Tabs are drawn as a strip below the title bar (Settings › Tabs & groups).
+pub(crate) fn horizontal_tabs(cx: &gpui::App) -> bool {
+    cx.try_global::<Settings>()
+        .is_some_and(|s| s.tabs.position == model::settings::TabPosition::Horizontal)
 }
 
 /// Sidebar width from Settings › Tabs & groups.
